@@ -127,6 +127,8 @@ export interface PresetScopeLease {
 }
 
 export interface AgentPresetsLike {
+  list(): Promise<readonly { id: string }[]>;
+  readDocument(id: string): Promise<{ agentPreset: string; content: string; name?: string; description?: string }>;
   composedPreset(agentCtx: ContextLike): string | undefined;
   /**
    * The preset one Session runs, read from the Session log rather than from

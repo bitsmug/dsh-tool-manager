@@ -64,10 +64,8 @@ window.__ModuleLoader__.load({
 			}).then(async (response) => {
 				const body = await response.json().catch(() => ({}));
 				if (!response.ok) {
-					const error = new Error(body.message || "HTTP " + response.status);
-					// 503 means the Host is between service instances (a plugin
-					// node is reloading), which is worth retrying; every other
-					// status is an answer.
+					const error = new Error(body.message || (typeof body.error === "string" && body.error) || "HTTP " + response.status);
+					// Preserve the status for the service-reloading retry path.
 					error.status = response.status;
 					throw error;
 				}
@@ -752,6 +750,8 @@ window.__ModuleLoader__.load({
 			const [query, setQuery] = react.useState("");
 			const [filter, setFilter] = react.useState("all");
 			const [modal, setModal] = react.useState(null);
+			const [createPreset, setCreatePreset] = react.useState(null);
+			const creatingPreset = react.useRef(false);
 			const [autoGrouping, setAutoGrouping] = react.useState(false);
 			const [autoGroupError, setAutoGroupError] = react.useState("");
 			const [autoPreview, setAutoPreview] = react.useState(null);
@@ -804,10 +804,11 @@ window.__ModuleLoader__.load({
 				return () => window.removeEventListener("beforeunload", onBeforeUnload);
 			}, [dirty]);
 			react.useEffect(() => {
-				if (!modal && !aiConfirm && !autoPreview && !copyDialog) return undefined;
+				if (!modal && !aiConfirm && !autoPreview && !copyDialog && !createPreset) return undefined;
 				function onKeyDown(event) {
 					if (event.key === "Escape") {
-						if (aiConfirm) setAiConfirm(null);
+						if (createPreset) { if (!creatingPreset.current) setCreatePreset(null); }
+						else if (aiConfirm) setAiConfirm(null);
 						else if (autoPreview) setAutoPreview(null);
 						else if (copyDialog) setCopyDialog(null);
 						else if (modal) setModal(null);
@@ -815,7 +816,7 @@ window.__ModuleLoader__.load({
 				}
 				window.addEventListener("keydown", onKeyDown);
 				return () => window.removeEventListener("keydown", onKeyDown);
-			}, [modal, aiConfirm, autoPreview, copyDialog]);
+			}, [modal, aiConfirm, autoPreview, copyDialog, createPreset]);
 
 			if (!draft) return h("div", { className: "tm_root" }, error ? h("div", { className: "tm_error" }, error) : h("div", { className: "tm_muted" }, "正在读取工具目录…"));
 			const preset = draft.presets.find((item) => item.id === active) || draft.presets[0];
@@ -1307,6 +1308,36 @@ window.__ModuleLoader__.load({
 				});
 				setAutoPreview(null); setAutoGroupError("");
 				setMessage("自动分组已加入草稿；检查后请点击保存。");
+			}
+
+			function submitCreatePreset() {
+				if (!createPreset || creatingPreset.current || busy || autoGrouping || !draft.writable || preset.broken) return;
+				const id = createPreset.id.trim();
+				const name = createPreset.name.trim();
+				if (!id || !name) { setCreatePreset((current) => ({ ...current, error: "请输入预设 ID 和名称。" })); return; }
+				if (draft.presets.some((item) => item.id === id)) { setCreatePreset((current) => ({ ...current, error: "该预设 ID 已存在。" })); return; }
+				const otherDirty = draft.presets.filter((item) => item.id !== preset.id && JSON.stringify(policyPayload(item.policy)) !== JSON.stringify(policyPayload((snapshot.presets.find((p) => p.id === item.id) || item).policy)));
+				if (otherDirty.length) {
+					setCreatePreset((current) => ({ ...current, error: "其他预设有未保存草稿（" + otherDirty.map((item) => item.id).join("、") + "），请先保存或刷新后再创建。" }));
+					return;
+				}
+				const baseId = preset.id;
+				const basePolicy = clone(preset.policy);
+				creatingPreset.current = true;
+				setBusy(true); setError(""); setMessage("");
+				api("/create-preset", { method: "POST", body: JSON.stringify({ baseId, id, name, policy: policyPayload(basePolicy), expectedRevision: snapshot.revision }) })
+					.then((result) => {
+						const value = result.snapshot || result;
+						if (!value || !Array.isArray(value.presets) || !value.presets.some((item) => item.id === id) || !value.presets.some((item) => item.id === baseId)) throw new Error("服务器返回的 snapshot 不完整；创建结果未知，请先检查并刷新。当前草稿仍保留。");
+						const next = withGroupKeys(value);
+						// 创建只保存新预设，原预设的未保存草稿仍留在页面上。
+						next.presets.find((item) => item.id === baseId).policy = basePolicy;
+						setSnapshot(value); setDraft(next); setActive(id); setCreatePreset(null);
+						setQuery(""); setFilter("all"); setExpanded({}); setAutoPreview(null); setAutoGroupError("");
+						setMessage("新预设已创建并选中；原预设未保存的草稿仍保留，请另行保存。");
+					})
+					.catch((e) => setCreatePreset((current) => current ? { ...current, error: String(e.message || e) } : current))
+					.finally(() => { creatingPreset.current = false; setBusy(false); });
 			}
 
 			function reload() {
@@ -1851,6 +1882,25 @@ window.__ModuleLoader__.load({
 				document.body,
 			) : null;
 
+			const createPresetDialog = createPreset && typeof document !== "undefined" ? reactDom.createPortal(
+				h("div", { className: "tm_modal", role: "dialog", "aria-modal": "true", "aria-label": "从当前预设创建" },
+					h("div", { className: "tm_modal_mask", onMouseDown: () => { if (!busy) setCreatePreset(null); } }),
+					h("div", { className: "tm_modal_card tm_confirm_card" },
+						h("div", { className: "tm_modal_head" }, h("div", null, h("h3", null, "从当前预设创建"), h("div", { className: "tm_muted" }, "基础预设：", preset.name || preset.id, "（", preset.id, "）"))),
+						h("div", { className: "tm_modal_body" },
+							h("div", { className: "tm_notice" }, "将复制基础预设的配置并沿用当前页面草稿的工具隐藏及分组。创建会写入配置，复制的插件配置可能执行代码，请只使用可信的基础预设。原预设草稿不会因此保存；其他预设如有未保存草稿，请先保存。请求失败或中断时请先检查是否已创建，再重试。"),
+							h("label", null, "预设 ID", h("input", { className: "tm_input", style: { width: "100%" }, value: createPreset.id, disabled: busy, autoFocus: true, onChange: (e) => setCreatePreset({ ...createPreset, id: e.target.value, error: "" }) })),
+							h("label", null, "预设名称", h("input", { className: "tm_input", style: { width: "100%" }, value: createPreset.name, disabled: busy, onChange: (e) => setCreatePreset({ ...createPreset, name: e.target.value, error: "" }) })),
+							createPreset.error ? h("div", { className: "tm_error", role: "alert" }, createPreset.error) : null,
+						),
+						h("div", { className: "tm_modal_foot" },
+							h("button", { className: "tm_btn", disabled: busy, onClick: () => setCreatePreset(null) }, "取消"),
+							h("button", { className: "tm_btn primary", disabled: busy || !createPreset.id.trim() || !createPreset.name.trim(), onClick: submitCreatePreset }, busy ? "创建中…" : "确认创建"),
+						),
+					),
+				), document.body,
+			) : null;
+
 			const dialog = modal && typeof document !== "undefined" ? reactDom.createPortal(
 				h("div", { className: "tm_modal", role: "dialog", "aria-modal": "true", "aria-label": modal.mode === "create" ? "新建分组" : "编辑分组" },
 					h("div", { className: "tm_modal_mask", onMouseDown: () => setModal(null) }),
@@ -2078,6 +2128,7 @@ window.__ModuleLoader__.load({
 							onChange: (event) => { setActive(event.target.value); setQuery(""); setFilter("all"); setModal(null); setAutoPreview(null); setCopyDialog(null); setAutoGroupError(""); setAiNotice(""); setExpanded({}); },
 						}, draft.presets.map((item) => h("option", { key: item.id, value: item.id }, (item.name || item.id) + " · " + (item.tools || []).length + " 个工具" + (item.isDefault ? " · 默认" : "") + (item.trust === "user" ? " · 用户" : "") + (item.id === errorPreset ? " · 保存失败" : "")))),
 					),
+					h("button", { className: "tm_btn", disabled: busy || autoGrouping || !draft.writable || !!preset.broken, title: !draft.writable ? "当前配置不可写" : (preset.broken ? "基础预设不可用" : "从当前预设及页面草稿创建"), onClick: () => setCreatePreset({ id: "", name: "", error: "" }) }, "从当前预设创建"),
 					preset.broken ? null
 						: isPtc
 							? h("span", { className: "tm_badge ptc", title: "本 Preset 走 PTC：工具以一份生成的 TypeScript SDK 注入系统提示词，token 按该文本 ÷4 估算（含 run_code 调用声明、PTC 指令段与 SDK 脚手架）" }, "PTC")
@@ -2171,6 +2222,7 @@ window.__ModuleLoader__.load({
 					) : null,
 				),
 				dialog,
+				createPresetDialog,
 				aiConfirmDialog,
 				previewDialog,
 				copyDialogNode,

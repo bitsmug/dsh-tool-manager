@@ -1,3 +1,7 @@
+import { mkdir, realpath } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import * as yaml from "yaml";
+import { createPreset } from "./preset-create.js";
 import type {
   AgentDefaultModelLike,
   AgentLike,
@@ -17,6 +21,7 @@ import {
   groupPolicyIssues,
   matchesAnyPattern,
   normalizeGenerationSettings,
+  normalizeSettings,
   policyFor,
   settingsForSave,
 } from "./policy.js";
@@ -421,6 +426,7 @@ export function apply(ctx: unknown): void {
     observed: (presetId) => runtime.observedSchemasFor(presetId),
   });
   const ensureAllPresetSchemas = (): Promise<void> => catalog.ensureAll();
+  let creatingPreset = false;
 
   // Mount order is a best-effort prediction of DSH's per-Agent reconciliation
   // race; this watch is the part that does not depend on winning it. It
@@ -744,6 +750,77 @@ export function apply(ctx: unknown): void {
 
     route({
       kind: "exact",
+      path: "/tool-manager/api/create-preset",
+      handler: (req, res) => {
+        if (String(req.method ?? "POST").toUpperCase() !== "POST") {
+          sendJson(res, 405, { ok: false, message: "method not allowed" });
+          return;
+        }
+        void (async () => {
+          if (creatingPreset) throw new Error("已有预设正在创建，请稍后重试");
+          creatingPreset = true;
+          try {
+            const live = services();
+            if (!live) throw new Error(SERVICE_RELOADING);
+            const { presets, tools } = live;
+            const body = asRecord(await readJsonBody(req));
+            const baseId = typeof body?.baseId === "string" ? body.baseId : "";
+            const id = typeof body?.id === "string" ? body.id : "";
+            const displayName = typeof body?.name === "string" ? body.name.trim() : "";
+            if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 80 || !displayName) throw new Error("预设 ID 必须由小写字母、数字和单个连字符组成，且名称不能为空");
+            if (typeof body?.expectedRevision !== "number" || body.expectedRevision !== config.revision) throw new Error("工具配置已更改，请刷新后重试");
+            const manager = context.get<{ installBundle(path: string): Promise<{ application: string; error?: unknown }> }>("pluginManager");
+            if (!manager) throw new Error("当前 DSH 没有可用的插件管理服务，无法安装新预设");
+            const inventory = await presets.compositionInventory();
+            const base = inventory.find((item) => item.id === baseId);
+            if (!base || base.broken) throw new Error("基础预设不存在或无法加载");
+            if (inventory.some((item) => item.id === id) || Object.hasOwn(config.get().presets, id)) throw new Error("预设 ID 已存在或有残留策略");
+            const names = await visiblePresetToolNames(presets, tools, catalog, baseId);
+            if (!names) throw new Error("无法读取基础预设工具目录");
+            const policy = normalizeSettings({ presets: { [id]: body?.policy } }).presets[id]!;
+            const issues = groupPolicyIssues(policy, names);
+            if (issues.emptyGroups.length || issues.disabledMembers.length || issues.duplicateMembers.length) throw new Error("分组必须非空，且不能包含已关闭或重复分组的工具");
+            // Persist the policy before publishing the preset, so a new session
+            // can never observe it without the user's chosen restrictions.
+            const before = config.get();
+            await config.replace({ ...before, presets: { ...before.presets, [id]: policy } }, body.expectedRevision);
+            runtime.update(config.get());
+            const reservedRevision = config.revision;
+            const root = join(dirname(config.path), "tool-manager-presets");
+            let result;
+            try {
+              await mkdir(root, { recursive: true, mode: 0o700 });
+              const directory = await realpath(root);
+              result = await createPreset({ yaml, agentPresets: presets, pluginManager: manager }, { sourceId: baseId, id, name: displayName, directory });
+            } catch (error) {
+              result = { ok: false as const, error: errorMessage(error), retained: false };
+            }
+            if (!result.ok) {
+              // An uncertain install may already have published the preset: keep
+              // its policy rather than accidentally exposing hidden tools.
+              if (!result.retained && config.revision === reservedRevision) {
+                await config.replace(before, reservedRevision);
+                runtime.update(config.get());
+              }
+              throw new Error(`创建预设失败：${result.error}${result.retained ? `；安装状态可能已改变，策略及 bundle 已保留（${result.directory ?? "路径未知"}），请检查插件管理后刷新` : ""}`);
+            }
+            await ensureAllPresetSchemas();
+            const snapshot = await buildCurrentSnapshot();
+            const created = snapshot.presets.find((item) => item.id === id);
+            if (!created || created.broken) throw new Error(`bundle 已安装，但新预设尚不可用：${created?.broken ?? "未出现在预设列表"}；策略已保留，请检查插件管理并刷新`);
+            return { snapshot };
+          } finally {
+            creatingPreset = false;
+          }
+        })().then(
+          (result) => sendJson(res, 200, result),
+          (error) => sendJson(res, 400, { ok: false, message: errorMessage(error) }),
+        );
+      },
+    });
+
+    route({
+      kind: "exact",
       path: "/tool-manager/api/save",
       handler: (req, res) => {
         if (String(req.method ?? "POST").toUpperCase() !== "POST") {
@@ -751,6 +828,7 @@ export function apply(ctx: unknown): void {
           return;
         }
         void (async () => {
+          if (creatingPreset) throw new Error("正在创建预设，请完成后再保存");
           const live = services();
           if (!live) throw new Error(SERVICE_RELOADING);
           const body = asRecord(await readJsonBody(req));
@@ -774,6 +852,7 @@ export function apply(ctx: unknown): void {
             () => defaultPreset.ensure(),
             (presetId) => visiblePresetToolNames(live.presets, live.tools, catalog, presetId),
           );
+          if (creatingPreset) throw new Error("正在创建预设，请完成后再保存");
           await config.replace(next, expectedRevision);
           runtime.update(config.get());
           // `buildSnapshot` mounts every inspectable preset, so the default must

@@ -66,5 +66,8 @@
     "cordis",
     "tools",
     "mcp"
-  ]
+  ],
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
 }
