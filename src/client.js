@@ -751,7 +751,9 @@ window.__ModuleLoader__.load({
 			const [filter, setFilter] = react.useState("all");
 			const [modal, setModal] = react.useState(null);
 			const [createPreset, setCreatePreset] = react.useState(null);
+			const [deletePreset, setDeletePreset] = react.useState(null);
 			const creatingPreset = react.useRef(false);
+			const deletingPreset = react.useRef(false);
 			const [autoGrouping, setAutoGrouping] = react.useState(false);
 			const [autoGroupError, setAutoGroupError] = react.useState("");
 			const [autoPreview, setAutoPreview] = react.useState(null);
@@ -804,10 +806,11 @@ window.__ModuleLoader__.load({
 				return () => window.removeEventListener("beforeunload", onBeforeUnload);
 			}, [dirty]);
 			react.useEffect(() => {
-				if (!modal && !aiConfirm && !autoPreview && !copyDialog && !createPreset) return undefined;
+				if (!modal && !aiConfirm && !autoPreview && !copyDialog && !createPreset && !deletePreset) return undefined;
 				function onKeyDown(event) {
 					if (event.key === "Escape") {
-						if (createPreset) { if (!creatingPreset.current) setCreatePreset(null); }
+						if (deletePreset) { if (!deletingPreset.current) setDeletePreset(null); }
+						else if (createPreset) { if (!creatingPreset.current) setCreatePreset(null); }
 						else if (aiConfirm) setAiConfirm(null);
 						else if (autoPreview) setAutoPreview(null);
 						else if (copyDialog) setCopyDialog(null);
@@ -816,13 +819,14 @@ window.__ModuleLoader__.load({
 				}
 				window.addEventListener("keydown", onKeyDown);
 				return () => window.removeEventListener("keydown", onKeyDown);
-			}, [modal, aiConfirm, autoPreview, copyDialog, createPreset]);
+			}, [modal, aiConfirm, autoPreview, copyDialog, createPreset, deletePreset]);
 
 			if (!draft) return h("div", { className: "tm_root" }, error ? h("div", { className: "tm_error" }, error) : h("div", { className: "tm_muted" }, "正在读取工具目录…"));
 			const preset = draft.presets.find((item) => item.id === active) || draft.presets[0];
 			if (!preset) return h("div", { className: "tm_notice" }, "没有可用的 Agent Preset。");
 
 			function mutatePreset(mutator) {
+				if (deletingPreset.current) return;
 				setDraft((current) => {
 					const next = clone(current);
 					const target = next.presets.find((item) => item.id === preset.id);
@@ -1311,7 +1315,7 @@ window.__ModuleLoader__.load({
 			}
 
 			function submitCreatePreset() {
-				if (!createPreset || creatingPreset.current || busy || autoGrouping || !draft.writable || preset.broken) return;
+				if (!createPreset || deletePreset || creatingPreset.current || deletingPreset.current || busy || autoGrouping || !draft.writable || preset.broken) return;
 				const id = createPreset.id.trim();
 				const name = createPreset.name.trim();
 				if (!id || !name) { setCreatePreset((current) => ({ ...current, error: "请输入预设 ID 和名称。" })); return; }
@@ -1338,6 +1342,35 @@ window.__ModuleLoader__.load({
 					})
 					.catch((e) => setCreatePreset((current) => current ? { ...current, error: String(e.message || e) } : current))
 					.finally(() => { creatingPreset.current = false; setBusy(false); });
+			}
+
+			function submitDeletePreset() {
+				if (!deletePreset || createPreset || deletingPreset.current || creatingPreset.current || busy || autoGrouping || !draft.writable) return;
+				const target = snapshot.presets.find((item) => item.id === deletePreset.id);
+				if (!target || target.managedByToolManager !== true || target.isDefault) {
+					setDeletePreset((current) => ({ ...current, error: "该预设不可删除，请刷新后重试。" }));
+					return;
+				}
+				if (dirty || modal || autoPreview) {
+					setDeletePreset((current) => ({ ...current, error: "存在未保存的草稿，请先保存或处理草稿后再删除。" }));
+					return;
+				}
+				deletingPreset.current = true;
+				setBusy(true); setError(""); setMessage("");
+				api("/delete-preset", { method: "POST", body: JSON.stringify({ id: target.id, expectedRevision: snapshot.revision }) })
+					.then((result) => {
+						const value = result.snapshot;
+						if (!value || !Array.isArray(value.presets) || !value.presets.length || (result.application === "applied" && value.presets.some((item) => item.id === target.id))) throw new Error("服务器返回的 snapshot 不完整；删除结果未知，请先检查并刷新。当前草稿仍保留。");
+						setSnapshot(value); setDraft(withGroupKeys(value));
+						setActive((value.presets.find((item) => item.isDefault) || value.presets[0]).id);
+						setDeletePreset(null); setQuery(""); setFilter("all"); setExpanded({}); setAutoPreview(null); setAutoGroupError("");
+						const application = result.application;
+						const restartRequired = application === "restart-required" || (application && (application.status === "restart-required" || application.type === "restart-required"));
+						const warnings = Array.isArray(result.warnings) ? result.warnings : (result.warnings ? [result.warnings] : []);
+						setMessage("预设已从配置删除。" + (restartRequired ? "该预设可能仍会显示，直到重启后才消失。" : "") + (application && !restartRequired && application !== "applied" ? " 应用结果：" + (typeof application === "string" ? application : JSON.stringify(application)) + "。" : "") + (warnings.length ? " 警告：" + warnings.map((warning) => typeof warning === "string" ? warning : JSON.stringify(warning)).join("；") : ""));
+					})
+					.catch((e) => setDeletePreset((current) => current ? { ...current, error: "删除失败或结果未知：" + String(e.message || e) + "。请检查实际状态后再重试。" } : current))
+					.finally(() => { deletingPreset.current = false; setBusy(false); });
 			}
 
 			function reload() {
@@ -1901,6 +1934,24 @@ window.__ModuleLoader__.load({
 				), document.body,
 			) : null;
 
+			const deletePresetDialog = deletePreset && typeof document !== "undefined" ? reactDom.createPortal(
+				h("div", { className: "tm_modal", role: "dialog", "aria-modal": "true", "aria-label": "确认删除预设" },
+					h("div", { className: "tm_modal_mask", onMouseDown: () => { if (!deletingPreset.current) setDeletePreset(null); } }),
+					h("div", { className: "tm_modal_card tm_confirm_card" },
+						h("div", { className: "tm_modal_head" }, h("h3", null, "确认删除预设")),
+						h("div", { className: "tm_modal_body" },
+							h("div", { className: "tm_notice" }, "将删除预设 ", deletePreset.name, "（", deletePreset.id, "）。删除不可撤销；请先关闭当前使用该预设的会话，历史会话之后可能无法恢复。生成的源 bundle 文件将保留。"),
+							dirty ? h("div", { className: "tm_error" }, "存在未保存的草稿，请先保存或处理草稿后再删除。") : null,
+							deletePreset.error ? h("div", { className: "tm_error", role: "alert" }, deletePreset.error) : null,
+						),
+						h("div", { className: "tm_modal_foot" },
+							h("button", { className: "tm_btn", disabled: busy, onClick: () => setDeletePreset(null) }, "取消"),
+							h("button", { className: "tm_btn primary", disabled: busy || dirty, onClick: submitDeletePreset }, busy ? "删除中…" : "确认删除"),
+						),
+					),
+				), document.body,
+			) : null;
+
 			const dialog = modal && typeof document !== "undefined" ? reactDom.createPortal(
 				h("div", { className: "tm_modal", role: "dialog", "aria-modal": "true", "aria-label": modal.mode === "create" ? "新建分组" : "编辑分组" },
 					h("div", { className: "tm_modal_mask", onMouseDown: () => setModal(null) }),
@@ -2128,7 +2179,8 @@ window.__ModuleLoader__.load({
 							onChange: (event) => { setActive(event.target.value); setQuery(""); setFilter("all"); setModal(null); setAutoPreview(null); setCopyDialog(null); setAutoGroupError(""); setAiNotice(""); setExpanded({}); },
 						}, draft.presets.map((item) => h("option", { key: item.id, value: item.id }, (item.name || item.id) + " · " + (item.tools || []).length + " 个工具" + (item.isDefault ? " · 默认" : "") + (item.trust === "user" ? " · 用户" : "") + (item.id === errorPreset ? " · 保存失败" : "")))),
 					),
-					h("button", { className: "tm_btn", disabled: busy || autoGrouping || !draft.writable || !!preset.broken, title: !draft.writable ? "当前配置不可写" : (preset.broken ? "基础预设不可用" : "从当前预设及页面草稿创建"), onClick: () => setCreatePreset({ id: "", name: "", error: "" }) }, "从当前预设创建"),
+					h("button", { className: "tm_btn", disabled: busy || autoGrouping || !!deletePreset || !draft.writable || !!preset.broken, title: !draft.writable ? "当前配置不可写" : (preset.broken ? "基础预设不可用" : "从当前预设及页面草稿创建"), onClick: () => setCreatePreset({ id: "", name: "", error: "" }) }, "从当前预设创建"),
+					preset.managedByToolManager === true && !preset.isDefault ? h("button", { className: "tm_btn", disabled: busy || autoGrouping || !!createPreset || !draft.writable || dirty, title: dirty ? "请先保存或处理所有未保存草稿" : (!draft.writable ? "当前配置不可写" : "删除当前预设"), onClick: () => setDeletePreset({ id: preset.id, name: preset.name || preset.id, error: "" }) }, "删除预设") : null,
 					preset.broken ? null
 						: isPtc
 							? h("span", { className: "tm_badge ptc", title: "本 Preset 走 PTC：工具以一份生成的 TypeScript SDK 注入系统提示词，token 按该文本 ÷4 估算（含 run_code 调用声明、PTC 指令段与 SDK 脚手架）" }, "PTC")
@@ -2223,6 +2275,7 @@ window.__ModuleLoader__.load({
 				),
 				dialog,
 				createPresetDialog,
+				deletePresetDialog,
 				aiConfirmDialog,
 				previewDialog,
 				copyDialogNode,

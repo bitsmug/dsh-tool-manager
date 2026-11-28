@@ -172,6 +172,7 @@ export interface PresetCatalogView {
   id: string;
   name?: string;
   isDefault: boolean;
+  managedByToolManager?: boolean;
   broken?: string;
   tools: ToolSchemaView[];
   policy: PresetToolPolicy;

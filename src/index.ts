@@ -2,6 +2,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as yaml from "yaml";
 import { createPreset } from "./preset-create.js";
+import { listOwnedPresets, type OwnedPresetDependencies } from "./preset-owned.js";
 import type {
   AgentDefaultModelLike,
   AgentLike,
@@ -426,7 +427,14 @@ export function apply(ctx: unknown): void {
     observed: (presetId) => runtime.observedSchemasFor(presetId),
   });
   const ensureAllPresetSchemas = (): Promise<void> => catalog.ensureAll();
-  let creatingPreset = false;
+  let presetMutation = false;
+  const ownedPresets = async () => {
+    const manager = context.get<OwnedPresetDependencies["pluginManager"]>("pluginManager");
+    if (!manager || typeof manager.listBundles !== "function") return [];
+    const root = join(dirname(config.path), "tool-manager-presets");
+    const canonical = await realpath(root).catch(() => undefined);
+    return canonical ? listOwnedPresets({ yaml, pluginManager: manager }, canonical) : [];
+  };
 
   // Mount order is a best-effort prediction of DSH's per-Agent reconciliation
   // race; this watch is the part that does not depend on winning it. It
@@ -503,6 +511,8 @@ export function apply(ctx: unknown): void {
         config.path,
         catalog.schemasFor,
       );
+      const owned = new Set((await ownedPresets()).map((item) => item.id));
+      for (const preset of snapshot.presets) preset.managedByToolManager = owned.has(preset.id);
       return { ...snapshot, ...generationView() };
     };
 
@@ -757,8 +767,8 @@ export function apply(ctx: unknown): void {
           return;
         }
         void (async () => {
-          if (creatingPreset) throw new Error("已有预设正在创建，请稍后重试");
-          creatingPreset = true;
+          if (presetMutation) throw new Error("已有预设正在创建，请稍后重试");
+          presetMutation = true;
           try {
             const live = services();
             if (!live) throw new Error(SERVICE_RELOADING);
@@ -810,7 +820,77 @@ export function apply(ctx: unknown): void {
             if (!created || created.broken) throw new Error(`bundle 已安装，但新预设尚不可用：${created?.broken ?? "未出现在预设列表"}；策略已保留，请检查插件管理并刷新`);
             return { snapshot };
           } finally {
-            creatingPreset = false;
+            presetMutation = false;
+          }
+        })().then(
+          (result) => sendJson(res, 200, result),
+          (error) => sendJson(res, 400, { ok: false, message: errorMessage(error) }),
+        );
+      },
+    });
+
+    route({
+      kind: "exact",
+      path: "/tool-manager/api/delete-preset",
+      handler: (req, res) => {
+        if (String(req.method ?? "POST").toUpperCase() !== "POST") {
+          sendJson(res, 405, { ok: false, message: "method not allowed" });
+          return;
+        }
+        void (async () => {
+          if (presetMutation) throw new Error("已有预设操作正在进行，请稍后重试");
+          presetMutation = true;
+          try {
+            const live = services();
+            if (!live) throw new Error(SERVICE_RELOADING);
+            const { presets } = live;
+            const body = asRecord(await readJsonBody(req));
+            const id = typeof body?.id === "string" ? body.id : "";
+            if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 80) throw new Error("无效的预设 ID");
+            if (typeof body?.expectedRevision !== "number" || body.expectedRevision !== config.revision) throw new Error("工具配置已更改，请刷新后重试");
+            const inventory = await presets.compositionInventory();
+            const target = inventory.find((item) => item.id === id);
+            if (!target || target.isDefault) throw new Error("预设不存在或是默认预设，不能删除");
+            const owned = (await ownedPresets()).find((item) => item.id === id);
+            if (!owned) throw new Error("无法确认该预设由工具管理插件创建，拒绝删除");
+            const agents = context.get<AgentRegistryLike>("agents");
+            if (!agents) throw new Error("无法检查正在使用的会话，拒绝删除");
+            const inUse = () => agents.list().some((agent) => agent.id !== TOOL_MANAGER_PROBE_SESSION_ID && presets.composedPreset(agent.ctx) === id);
+            if (inUse()) throw new Error("该预设仍被运行中的会话使用，请关闭相关会话后再删除");
+            const manager = context.get<{ removeBundle(name: string): Promise<{ application: string; error?: unknown; warnings?: string[] }> }>("pluginManager");
+            if (!manager || typeof manager.removeBundle !== "function") throw new Error("当前 DSH 没有可用的插件卸载服务");
+            // Move our reusable internal probe away so it does not retain the
+            // preset being removed. It is not a user session.
+            const fallback = inventory.find((item) => item.isDefault && !item.broken);
+            if (fallback) await probe.inspect(fallback.id);
+            if (inUse()) throw new Error("该预设正在被会话使用，请关闭相关会话后再删除");
+            const result = await manager.removeBundle(owned.packageName);
+            if (result.error || (result.application !== "applied" && result.application !== "restart-required")) {
+              throw new Error(`卸载 bundle 未完成（${result.application}）：${result.error ? JSON.stringify(result.error) : "请检查插件管理"}；原工具策略已保留`);
+            }
+            const warnings = [...(result.warnings ?? [])];
+            if (result.application === "applied") {
+              const remaining = await presets.compositionInventory();
+              if (remaining.some((item) => item.id === id)) {
+                warnings.push("卸载已应用，但该预设仍存在；工具策略已保留，请检查其他声明。");
+              } else if (inUse()) {
+                warnings.push("删除期间有会话使用了该预设；工具策略已保留。");
+              } else {
+                const next = { ...config.get().presets };
+                delete next[id];
+                try {
+                  await config.replace({ ...config.get(), presets: next }, body.expectedRevision);
+                  runtime.update(config.get());
+                } catch (error) {
+                  warnings.push(`bundle 已卸载，但工具策略未清理：${errorMessage(error)}`);
+                }
+              }
+            } else {
+              warnings.push("等待重启前保留工具策略，以免影响仍在运行的会话。");
+            }
+            return { snapshot: await buildCurrentSnapshot(), application: result.application, warnings };
+          } finally {
+            presetMutation = false;
           }
         })().then(
           (result) => sendJson(res, 200, result),
@@ -828,7 +908,7 @@ export function apply(ctx: unknown): void {
           return;
         }
         void (async () => {
-          if (creatingPreset) throw new Error("正在创建预设，请完成后再保存");
+          if (presetMutation) throw new Error("预设操作正在进行，请完成后再保存");
           const live = services();
           if (!live) throw new Error(SERVICE_RELOADING);
           const body = asRecord(await readJsonBody(req));
@@ -852,7 +932,7 @@ export function apply(ctx: unknown): void {
             () => defaultPreset.ensure(),
             (presetId) => visiblePresetToolNames(live.presets, live.tools, catalog, presetId),
           );
-          if (creatingPreset) throw new Error("正在创建预设，请完成后再保存");
+          if (presetMutation) throw new Error("正在创建预设，请完成后再保存");
           await config.replace(next, expectedRevision);
           runtime.update(config.get());
           // `buildSnapshot` mounts every inspectable preset, so the default must
