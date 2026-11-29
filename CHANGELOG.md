@@ -3,6 +3,17 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.7.0]
+
+### Added
+
+- 基于已有预设和工具策略草稿创建独立预设，并支持删除本插件创建的非默认预设。
+
+### Fixed
+
+- 允许在确认无关联会话或 bundle 后，使用同一 ID 重建仅有残留策略的预设。
+- 增加 DSH `0.2.0-rc.2` 旧版原生工具声明和 PTC SDK 投影的兼容路径。
+
 ## [1.6.0] - 2026-11-26
 
 ### Added
