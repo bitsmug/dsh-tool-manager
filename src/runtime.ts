@@ -108,6 +108,7 @@ export class ToolPolicyRuntime {
   private stepFilter: "installed" | "failed" | undefined;
   private restoreStepFilter?: () => void;
   private restoreSchemasBridge?: () => void;
+  private restoreLegacySdkFilter?: () => void;
   /** The registry instance the observed schemas belong to. */
   private presetsInstance?: AgentPresetsLike;
 
@@ -143,6 +144,7 @@ export class ToolPolicyRuntime {
     this.syncMcpTools();
     this.installStepFilter();
     this.installSchemasBridge();
+    this.installLegacySdkFilter();
     const agents = this.ctx.get<{ list(): AgentLike[] }>("agents");
     for (const agent of agents?.list() ?? []) this.install(agent);
 
@@ -388,7 +390,13 @@ export class ToolPolicyRuntime {
       ));
       const filtered: PromptPresentationLike = { ...assembly, sections };
       if (Array.isArray(assembly.tools)) {
-        filtered.tools = assembly.tools.filter((schema) => !hidden.has(schema.name));
+        // Before 0.2.2 there is no per-step resolve() view. MCP-mode group
+        // members must stay callable in the registry but be omitted from the
+        // model-facing declarations, just as the newer step projection does.
+        const declarationsHidden = isMcpMode(policy) && this.stepFilter !== "installed"
+          ? new Set([...hidden, ...mcpGroupedNames(policy, state.baseline)])
+          : hidden;
+        filtered.tools = assembly.tools.filter((schema) => !declarationsHidden.has(schema.name));
       }
       return filtered;
     }) as (() => void) | undefined;
@@ -1009,6 +1017,42 @@ export class ToolPolicyRuntime {
     }
   }
 
+  /**
+   * Older Hosts render the PTC SDK from sdkSchemas(scope) rather than the
+   * step-set projection. Filter this presentation only; execution continues
+   * through the untouched registry and its guards.
+   */
+  private installLegacySdkFilter(): void {
+    if (this.stepFilter === "installed") return;
+    const tools = this.hostTools();
+    if (!tools) return;
+    const owner = methodOwner(tools, "sdkSchemas");
+    const current = owner?.sdkSchemas;
+    if (!owner || typeof current !== "function" || (current as SyncPatchedMethod)[LEGACY_SDK_MARK]) return;
+    const runtime = this;
+    const patched = function (this: unknown, ...args: unknown[]): unknown {
+      const schemas = (current as (...inputs: unknown[]) => unknown).apply(this, args);
+      if (!Array.isArray(schemas)) return schemas;
+      try {
+        const state = runtime.states.get(args[0] as AgentLike);
+        if (!state) return schemas;
+        const policy = runtime.policy(state.agent);
+        const hidden = new Set(denyNames(policy, state.baseline, state.exposures));
+        if (isMcpMode(policy)) for (const name of mcpGroupedNames(policy, state.baseline)) hidden.add(name);
+        return schemas.filter((schema: unknown) => !schema || typeof schema !== "object" || !hidden.has((schema as { name: string }).name));
+      } catch {
+        return schemas;
+      }
+    } as SyncPatchedMethod;
+    patched[LEGACY_SDK_MARK] = true;
+    try {
+      owner.sdkSchemas = patched;
+      this.restoreLegacySdkFilter = () => { if (owner.sdkSchemas === patched) owner.sdkSchemas = current; };
+    } catch (error) {
+      this.warn(`tool-manager could not filter legacy PTC SDK declarations (${errorMessage(error)})`);
+    }
+  }
+
   /** Remove this Agent's hidden names from one resolved step set. */
   private filterStepToolSet(context: unknown, set: unknown): unknown {
     try {
@@ -1126,6 +1170,8 @@ export class ToolPolicyRuntime {
     this.restoreStepFilter = undefined;
     this.restoreSchemasBridge?.();
     this.restoreSchemasBridge = undefined;
+    this.restoreLegacySdkFilter?.();
+    this.restoreLegacySdkFilter = undefined;
     for (const agent of [...this.states.keys()]) this.uninstall(agent);
     this.mutating = true;
     try {
@@ -1183,6 +1229,8 @@ const STEP_FILTER_MARK = Symbol.for("dsh-tool-manager.step-filter");
 
 /** Cross-reload marker for the PTC binding bridge over `tools.schemas()`. */
 const SCHEMAS_BRIDGE_MARK = Symbol.for("dsh-tool-manager.schemas-bridge");
+const LEGACY_SDK_MARK = Symbol.for("dsh-tool-manager.legacy-sdk-filter");
+type SyncPatchedMethod = ((this: unknown, ...args: unknown[]) => unknown) & Record<symbol, unknown>;
 
 type PatchedMethod = ((this: unknown, ...args: unknown[]) => Promise<unknown>) & Record<symbol, unknown>;
 

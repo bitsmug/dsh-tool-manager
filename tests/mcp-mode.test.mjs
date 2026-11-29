@@ -23,13 +23,14 @@ const SCHEMAS = [
   { name: "tool_list", description: "group opener", parameters: {} },
 ];
 
-function harness(settings) {
+function harness(settings, { legacy = false } = {}) {
   const registered = new Map();
   const restricted = [];
   let guardCallback;
   let preStep;
   const hostTools = {
     schemas() { return SCHEMAS; },
+    sdkSchemas() { return SCHEMAS; },
     register(definition) {
       registered.set(definition.name, definition);
       return () => registered.delete(definition.name);
@@ -42,17 +43,19 @@ function harness(settings) {
       };
     },
   };
+  if (legacy) delete hostTools.resolve;
+  let assemble;
   const scopedTools = {
     schemas() { return SCHEMAS; },
     register() { throw new Error("unit test: scoped register must not be used"); },
-    restrict() { throw new Error("unit test: mcp mode must not call restrict"); },
+    restrict() { if (!legacy) throw new Error("unit test: mcp mode must not call restrict"); return () => {}; },
     guard(callback) { guardCallback = callback; return () => {}; },
   };
   const agent = {
     id: "agent-1",
     ctx: {
       get(name) { return name === "tools" ? scopedTools : undefined; },
-      on() { return () => {}; },
+      on(event, handler) { if (event === "system-prompt/assemble") assemble = handler; return () => {}; },
     },
     session: { seq: 0, surface: { nodes: [] }, eventAt() { return undefined; } },
   };
@@ -69,7 +72,7 @@ function harness(settings) {
   const runtime = new ToolPolicyRuntime(context, presets, settings);
   runtime.start();
   preStep = handlers.get("agent/pre-step");
-  return { runtime, agent, registered, restricted, guard: () => guardCallback, preStep, hostTools };
+  return { runtime, agent, registered, restricted, guard: () => guardCallback, preStep, hostTools, assemble: () => assemble };
 }
 
 const MCP_SETTINGS = {
@@ -115,6 +118,30 @@ describe("mcp loading mode — policy", () => {
 });
 
 describe("mcp loading mode — runtime", () => {
+  it("hides legacy native and PTC declarations without blocking grouped calls", async () => {
+    const { runtime, agent, guard, hostTools, assemble } = harness({
+      presets: { standard: { mode: "mcp", disabled: ["secret"], groups: [{ name: "日历", patterns: ["calendar"] }] } },
+    }, { legacy: true });
+    const filtered = await assemble()({}, async () => ({ sections: [], tools: SCHEMAS }));
+    assert.deepEqual(filtered.tools.map((tool) => tool.name), ["read"]);
+    assert.deepEqual(hostTools.sdkSchemas(agent).map((tool) => tool.name), ["read"]);
+    assert.equal(guard()({ name: "calendar" }), undefined);
+    assert.match(guard()({ name: "secret" }), /disabled/);
+    await runtime.dispose();
+    assert.deepEqual(hostTools.sdkSchemas(agent), SCHEMAS);
+  });
+
+  it("filters the legacy PTC SDK for closed groups until they are opened", async () => {
+    const { runtime, agent, registered, guard, hostTools } = harness({
+      presets: { standard: { disabled: ["secret"], groups: [{ name: "日历", patterns: ["calendar"] }] } },
+    }, { legacy: true });
+    assert.deepEqual(hostTools.sdkSchemas(agent).map((tool) => tool.name), ["read", "tool_list"]);
+    assert.match(guard()({ name: "calendar" }), /not open/);
+    await registered.get("tool_list").execute({ group: "日历" }, { agent });
+    assert.deepEqual(hostTools.sdkSchemas(agent).map((tool) => tool.name), ["read", "calendar", "tool_list"]);
+    await runtime.dispose();
+  });
+
   it("registers tool_find, keeps every tool in the step set, and never restricts", async () => {
     const { runtime, agent, registered, restricted, guard, hostTools } = harness({
       presets: {
