@@ -1921,7 +1921,7 @@ window.__ModuleLoader__.load({
 					h("div", { className: "tm_modal_card tm_confirm_card" },
 						h("div", { className: "tm_modal_head" }, h("div", null, h("h3", null, "从当前预设创建"), h("div", { className: "tm_muted" }, "基础预设：", preset.name || preset.id, "（", preset.id, "）"))),
 						h("div", { className: "tm_modal_body" },
-							h("div", { className: "tm_notice" }, "将复制基础预设的配置并沿用当前页面草稿的工具隐藏及分组。创建会写入配置，复制的插件配置可能执行代码，请只使用可信的基础预设。原预设草稿不会因此保存；其他预设如有未保存草稿，请先保存。请求失败或中断时请先检查是否已创建，再重试。"),
+							h("div", { className: "tm_notice" }, "将复制基础预设的配置并沿用当前页面草稿的工具隐藏及分组。创建会写入配置，复制的插件配置可能执行代码，请只使用可信的基础预设。原预设草稿不会因此保存；其他预设如有未保存草稿，请先保存。若同 ID 仅有残留策略且无关联会话或 bundle，新草稿会替换残留策略。请求失败或中断时请先检查是否已创建，再重试。"),
 							h("label", null, "预设 ID", h("input", { className: "tm_input", style: { width: "100%" }, value: createPreset.id, disabled: busy, autoFocus: true, onChange: (e) => setCreatePreset({ ...createPreset, id: e.target.value, error: "" }) })),
 							h("label", null, "预设名称", h("input", { className: "tm_input", style: { width: "100%" }, value: createPreset.name, disabled: busy, onChange: (e) => setCreatePreset({ ...createPreset, name: e.target.value, error: "" }) })),
 							createPreset.error ? h("div", { className: "tm_error", role: "alert" }, createPreset.error) : null,

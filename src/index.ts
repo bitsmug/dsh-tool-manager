@@ -779,12 +779,28 @@ export function apply(ctx: unknown): void {
             const displayName = typeof body?.name === "string" ? body.name.trim() : "";
             if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || id.length > 80 || !displayName) throw new Error("预设 ID 必须由小写字母、数字和单个连字符组成，且名称不能为空");
             if (typeof body?.expectedRevision !== "number" || body.expectedRevision !== config.revision) throw new Error("工具配置已更改，请刷新后重试");
-            const manager = context.get<{ installBundle(path: string): Promise<{ application: string; error?: unknown }> }>("pluginManager");
+            const manager = context.get<{
+              installBundle(path: string): Promise<{ application: string; error?: unknown }>;
+              listBundles?(): Promise<readonly { name: string; installed?: boolean; enabled?: boolean; rows?: readonly { rowId: string }[] }[]>;
+            }>("pluginManager");
             if (!manager) throw new Error("当前 DSH 没有可用的插件管理服务，无法安装新预设");
             const inventory = await presets.compositionInventory();
             const base = inventory.find((item) => item.id === baseId);
             if (!base || base.broken) throw new Error("基础预设不存在或无法加载");
-            if (inventory.some((item) => item.id === id) || Object.hasOwn(config.get().presets, id)) throw new Error("预设 ID 已存在或有残留策略");
+            if (inventory.some((item) => item.id === id)) throw new Error("预设 ID 已存在");
+            if (Object.hasOwn(config.get().presets, id)) {
+              // An orphaned policy can belong to an old retained Agent or a
+              // bundle whose removal only takes effect after restart. Never
+              // overwrite it until both sources of live ownership are clear.
+              const agents = context.get<AgentRegistryLike>("agents");
+              if (!agents || typeof manager.listBundles !== "function") throw new Error("无法检查残留策略对应的会话和插件，请检查后重试");
+              if (agents.list().some((agent) => agent.id !== TOOL_MANAGER_PROBE_SESSION_ID && presets.composedPreset(agent.ctx) === id)) throw new Error("残留策略仍被运行中的会话使用，请先关闭相关会话");
+              const bundles = await manager.listBundles();
+              if (!Array.isArray(bundles)) throw new Error("无法检查残留策略对应的插件，请检查后重试");
+              if (bundles.some((bundle) => (bundle.name === `@local/dsh-preset-${id}` && (bundle.installed || bundle.enabled)) || ((bundle.installed || bundle.enabled) && bundle.rows?.some((row: { rowId: string }) => row.rowId === `preset-${id}`)))) {
+                throw new Error("同名预设 bundle 仍存在或等待重启卸载，请先在插件管理中移除并完成重启");
+              }
+            }
             const names = await visiblePresetToolNames(presets, tools, catalog, baseId);
             if (!names) throw new Error("无法读取基础预设工具目录");
             const policy = normalizeSettings({ presets: { [id]: body?.policy } }).presets[id]!;
