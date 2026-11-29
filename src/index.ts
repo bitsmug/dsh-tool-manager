@@ -23,11 +23,12 @@ import {
   matchesAnyPattern,
   normalizeGenerationSettings,
   normalizeSettings,
-  policyFor,
   settingsForSave,
 } from "./policy.js";
 import { userNotices } from "./notices.js";
 import { ToolPolicyRuntime } from "./runtime.js";
+import { WorkspacePolicyStore } from "./workspace-policy.js";
+import { WorkspacePolicyBinding } from "./workspace-binding.js";
 import { buildSnapshot, mergeSchemas } from "./snapshot.js";
 import {
   DISCOVERY_TOOL_NAME,
@@ -412,6 +413,16 @@ export function apply(ctx: unknown): void {
     config.get(),
     (notice) => notices.add(notice),
   );
+  const workspaceStore = new WorkspacePolicyStore({
+    report: (error, root) => {
+      const message = `工作区 ${root} 的 .dsh-tools.yml 读取、校验或监听失败：${error.message}。最近有效策略会保留；首次加载失败则使用全局预设策略。`;
+      warn(context, `tool-manager: ${message}`);
+      notices.add({ kind: "workspace-error", workspacePath: root, message });
+    },
+    onChange: (root) => runtime.workspaceChanged(root),
+  });
+  const workspaceBinding = new WorkspacePolicyBinding(context, workspaceStore, (message) => warn(context, message));
+  runtime.setWorkspacePolicies(workspaceBinding);
   runtime.start();
   const probe = new PresetSchemaProbe(context, presetsSource);
   const defaultPreset = new DefaultPresetMount(presetsSource, (message) => warn(context, message));
@@ -445,13 +456,13 @@ export function apply(ctx: unknown): void {
     agents: () => context.get<AgentRegistryLike>("agents")?.list() ?? [],
     tools: toolsSource,
     probe: (presetId) => probe.inspect(presetId),
-    explainedLoss: (presetId, toolName) => {
+    explainedLoss: (_presetId, toolName, agent) => {
       // This plugin's own tools, plus every name its policy hides on purpose:
       // a group that closed or a tool the user disabled is not a lost
       // registration, and reporting it would be a false alarm.
       if (toolName === DISCOVERY_TOOL_NAME || toolName === PTC_TRANSPORT_NAME) return true;
       if (toolName === MCP_FIND_TOOL_NAME) return true;
-      const policy = policyFor(config.get(), presetId);
+      const policy = runtime.effectivePolicy(agent);
       if (policy.disabled.includes(toolName)) return true;
       return policy.groups.some((group) => matchesAnyPattern(toolName, group.patterns));
     },
@@ -1003,6 +1014,7 @@ export function apply(ctx: unknown): void {
     compositionWatch.dispose();
     await probe.dispose();
     await runtime.dispose();
+    workspaceBinding.dispose();
   }, "dsh-tool-manager runtime");
 }
 

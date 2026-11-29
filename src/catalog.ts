@@ -19,6 +19,8 @@ export interface CatalogHistory {
    * the same catalog is published again with one extra sentence.
    */
   reset?: boolean;
+  /** Explain a reset caused by a changed workspace policy, not compaction. */
+  resetReason?: "workspace";
 }
 
 export interface CatalogUserMessage {
@@ -62,7 +64,7 @@ export function digestCatalogEntries(entries: readonly CatalogEntry[]): string {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-export function renderCatalogText(entries: readonly CatalogEntry[], update: boolean, reset = false): string {
+export function renderCatalogText(entries: readonly CatalogEntry[], update: boolean, reset = false, resetReason?: "workspace"): string {
   const body = [
     "<available_tool_groups>",
     ...entries.map(renderCatalogLine),
@@ -95,7 +97,9 @@ export function renderCatalogText(entries: readonly CatalogEntry[], update: bool
     ...availability,
     ...(reset
       ? [
-          `The session was compacted, so some groups opened earlier were reset. Call ${DISCOVERY_TOOL_NAME}({ group: "<name>" }) again to reopen one.`,
+          resetReason === "workspace"
+            ? `The workspace tool policy changed, so previously opened groups were reset. Call ${DISCOVERY_TOOL_NAME}({ group: "<name>" }) again to reopen one.`
+            : `The session was compacted, so some groups opened earlier were reset. Call ${DISCOVERY_TOOL_NAME}({ group: "<name>" }) again to reopen one.`,
         ]
       : []),
     "</system-reminder>",
@@ -106,11 +110,12 @@ export function renderCatalogMessage(
   entries: readonly CatalogEntry[],
   update: boolean,
   reset = false,
+  resetReason?: "workspace",
 ): CatalogUserMessage {
   const message: CatalogUserMessage = {
     id: randomUUID(),
     role: "user",
-    content: [{ type: "text", text: renderCatalogText(entries, update, reset) }],
+    content: [{ type: "text", text: renderCatalogText(entries, update, reset, resetReason) }],
     source: {
       kind: CATALOG_SOURCE_KIND,
       form: "catalog",
@@ -204,7 +209,7 @@ export function applyCatalogDecision<T>(
       ? decision
       : { ...decision, messages: messages.filter((message) => message.id !== existing.message.id) };
   }
-  const catalog = renderCatalogMessage(entries, history.published, reset);
+  const catalog = renderCatalogMessage(entries, history.published, reset, history.resetReason);
   return {
     ...decision,
     messages: existing === undefined

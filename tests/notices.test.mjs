@@ -27,6 +27,15 @@ describe("user notices", () => {
     assert.equal(notices.pending, true);
   });
 
+  it("keeps workspace errors separate and does not clear them on session repair", () => {
+    const notices = new UserNotices();
+    notices.add({ kind: "workspace-error", workspacePath: "/a", message: "a" });
+    notices.add({ kind: "workspace-error", workspacePath: "/b", message: "b" });
+    assert.equal(notices.add({ kind: "workspace-error", workspacePath: "/a", message: "duplicate" }), undefined);
+    notices.settle(undefined, undefined);
+    assert.deepEqual(notices.list().map(item => item.workspacePath), ["/a", "/b"]);
+  });
+
   it("keeps the newest notices when the box overflows", () => {
     const notices = new UserNotices();
     for (let index = 0; index < 25; index += 1) {

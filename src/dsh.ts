@@ -14,6 +14,7 @@ export interface SessionEventLike {
 }
 
 export interface AgentSessionLike {
+  header?: { id?: string; cwd?: string; parentSession?: string; origin?: "subagent" };
   seq: number;
   /** Fork-inherited prefix; restored Sessions keep the original fork boundary. */
   inheritedEventCount?: number;

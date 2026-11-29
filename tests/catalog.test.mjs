@@ -257,6 +257,15 @@ describe("a compaction reset", () => {
     assert.match(reset.messages[1]?.content[0]?.text ?? "", /Call tool_list/);
   });
 
+  it("identifies a workspace-policy reset without claiming compaction", () => {
+    const entries = catalogEntriesFromGroups(groups);
+    const result = applyCatalogDecision({ kind: "enter", messages: [] }, entries, {
+      published: true, visibleDigest: digestCatalogEntries(entries), reset: true, resetReason: "workspace",
+    });
+    assert.match(result.messages[0].content[0].text, /workspace tool policy changed/);
+    assert.doesNotMatch(result.messages[0].content[0].text, /session was compacted/);
+  });
+
   it("keeps the explanation out of the first publication", () => {
     const text = renderCatalogText(catalogEntriesFromGroups(groups), false, true);
     assert.doesNotMatch(text, /some groups opened earlier were reset/);

@@ -48,6 +48,14 @@ import {
   type ToolManagerSettings,
 } from "./types.js";
 
+export interface WorkspacePolicyProvider {
+  /** Re-evaluate Session membership and load its workspace config before a step. */
+  prepare(agent: AgentLike): Promise<boolean>;
+  policy(agent: AgentLike, presetId: string | undefined, base: PresetToolPolicy): PresetToolPolicy;
+  workspaceOf(agent: AgentLike): string | undefined;
+  release(agent: AgentLike): void;
+}
+
 interface AgentState {
   readonly agent: AgentLike;
   /**
@@ -72,6 +80,9 @@ interface AgentState {
   exposureScanSeq: number;
   /** Whether the next catalog publication must explain a compaction reset. */
   catalogReset?: boolean;
+  /** Last applied effective policy, used to isolate workspace invalidations. */
+  workspacePolicySignature?: string;
+  workspaceReset?: boolean;
 }
 
 export class ToolPolicyRuntime {
@@ -109,8 +120,11 @@ export class ToolPolicyRuntime {
   private restoreStepFilter?: () => void;
   private restoreSchemasBridge?: () => void;
   private restoreLegacySdkFilter?: () => void;
+  private restoreWorkspaceAssembly?: () => void;
   /** The registry instance the observed schemas belong to. */
   private presetsInstance?: AgentPresetsLike;
+  private workspacePolicies?: WorkspacePolicyProvider;
+  private readonly workspaceInitializations = new Map<AgentLike, Promise<void>>();
 
   constructor(
     private readonly ctx: ContextLike,
@@ -132,6 +146,61 @@ export class ToolPolicyRuntime {
     this.repairs = new PresetBindingRepair({ warn: (message) => this.warn(message) });
   }
 
+  setWorkspacePolicies(provider: WorkspacePolicyProvider): void {
+    this.workspacePolicies = provider;
+  }
+
+  /** Reconcile only after the workspace loader has committed a complete file. */
+  workspaceChanged(root: string): void {
+    for (const state of this.states.values()) {
+      if (this.workspacePolicies?.workspaceOf(state.agent) === root) this.invalidateChangedWorkspacePolicy(state);
+    }
+    this.update(this.settings);
+  }
+
+  private invalidateChangedWorkspacePolicy(state: AgentState): boolean {
+    const signature = workspacePolicySignature(this.policy(state.agent));
+    const changed = state.workspacePolicySignature !== undefined && signature !== state.workspacePolicySignature;
+    if (changed && state.exposures.size > 0) {
+      state.exposures.clear();
+      state.workspaceReset = true;
+    }
+    state.workspacePolicySignature = signature;
+    return changed;
+  }
+
+  /** Public diagnostic view uses the exact same per-Agent policy as execution. */
+  effectivePolicy(agent: AgentLike): PresetToolPolicy {
+    return this.policy(agent);
+  }
+
+  private async prepareWorkspace(agent: AgentLike): Promise<void> {
+    const provider = this.workspacePolicies;
+    if (!provider || agent.id === TOOL_MANAGER_PROBE_SESSION_ID) return;
+    let pending = this.workspaceInitializations.get(agent);
+    if (pending) {
+      // A registry attach can happen while an earlier agent-created lookup is
+      // in flight. Recheck after it settles instead of trusting that old view.
+      await pending;
+      if (this.states.has(agent)) await this.prepareWorkspace(agent);
+      return;
+    }
+    if (!pending) {
+      pending = provider.prepare(agent).then((rootChanged) => {
+        const state = this.states.get(agent);
+        if (!state) return;
+        // Also re-check when a blank Session changes preset while remaining in
+        // the same workspace: workspace-only MCP registrations may have changed.
+        const policyChanged = this.invalidateChangedWorkspacePolicy(state);
+        if (rootChanged || policyChanged) this.update(this.settings);
+      }).catch((error) => {
+        this.warn(`tool-manager: workspace policy initialization failed: ${errorMessage(error)}`);
+      }).finally(() => this.workspaceInitializations.delete(agent));
+      this.workspaceInitializations.set(agent, pending);
+    }
+    await pending;
+  }
+
   start(): void {
     // Observe future section/tool registrations, and recover exact ownership
     // for the preset sections already mounted before this profile plugin.
@@ -145,12 +214,19 @@ export class ToolPolicyRuntime {
     this.installStepFilter();
     this.installSchemasBridge();
     this.installLegacySdkFilter();
+    this.installWorkspaceAssembly();
     const agents = this.ctx.get<{ list(): AgentLike[] }>("agents");
-    for (const agent of agents?.list() ?? []) this.install(agent);
+    for (const agent of agents?.list() ?? []) {
+      this.install(agent);
+      void this.prepareWorkspace(agent);
+    }
 
-    this.ctx.on("agent/created", (...args: unknown[]) => {
+    this.ctx.on("agent/created", async (...args: unknown[]) => {
       const payload = asCreated(args[0]);
-      if (payload) this.install(payload.agent);
+      if (payload) {
+        this.install(payload.agent);
+        await this.prepareWorkspace(payload.agent);
+      }
     });
     this.ctx.on("agent/disposed", (...args: unknown[]) => {
       const payload = asCreated(args[0]);
@@ -180,6 +256,7 @@ export class ToolPolicyRuntime {
       // here: it is read at the next completed compaction, and by the restore
       // replay, so lowering it never yanks an answer out of an open turn.
       const policy = this.policy(state.agent);
+      state.workspacePolicySignature = workspacePolicySignature(policy);
       if (isMcpMode(policy)) {
         state.exposures.clear();
         continue;
@@ -220,6 +297,7 @@ export class ToolPolicyRuntime {
       baselineSchemas,
       exposures,
       exposureScanSeq: agent.session?.seq ?? 0,
+      workspacePolicySignature: workspacePolicySignature(policy),
     };
     this.states.set(agent, state);
     this.observe(state);
@@ -228,6 +306,7 @@ export class ToolPolicyRuntime {
   }
 
   private uninstall(agent: AgentLike): void {
+    this.workspacePolicies?.release(agent);
     const state = this.states.get(agent);
     if (!state) return;
     this.states.delete(agent);
@@ -239,6 +318,7 @@ export class ToolPolicyRuntime {
     } finally {
       this.mutating = false;
     }
+    if (this.syncMcpTools()) this.refreshAllBaselines();
   }
 
   private presetId(agent: AgentLike): string | undefined {
@@ -301,7 +381,9 @@ export class ToolPolicyRuntime {
   }
 
   private policy(agent: AgentLike): PresetToolPolicy {
-    return policyFor(this.settings, this.presetId(agent));
+    const presetId = this.presetId(agent);
+    const base = policyFor(this.settings, presetId);
+    return this.workspacePolicies?.policy(agent, presetId, base) ?? base;
   }
 
   private hostTools(): ToolRuntimeLike | undefined {
@@ -358,6 +440,9 @@ export class ToolPolicyRuntime {
       return `tool ${JSON.stringify(execution.name)} is unavailable under the tool-manager policy for this Agent preset`;
     });
     state.assemblyFilter = state.agent.ctx.on("system-prompt/assemble", async (...args: unknown[]) => {
+      // Older Hosts assemble before agent/pre-step; membership and overrides
+      // must be ready before the model's declarations are finalized.
+      await this.prepareWorkspace(state.agent);
       const next = args.at(-1);
       if (typeof next !== "function") return args[0];
       const assembly = await (next as () => Promise<unknown>)();
@@ -614,6 +699,8 @@ export class ToolPolicyRuntime {
   }
 
   private async onPreStep(payload: unknown, next: unknown): Promise<unknown> {
+    const subject = asCreated(payload)?.agent;
+    if (subject) await this.prepareWorkspace(subject);
     const decision = typeof next === "function"
       ? await (next as () => Promise<unknown>)()
       : payload;
@@ -647,9 +734,11 @@ export class ToolPolicyRuntime {
     }
     const groups = resolveOnDemandGroups(policy, state.baseline);
     const history = catalogHistory(agent);
-    if (state.catalogReset) {
+    if (state.catalogReset || state.workspaceReset) {
       history.reset = true;
+      if (state.workspaceReset) history.resetReason = "workspace";
       state.catalogReset = false;
+      state.workspaceReset = false;
     }
     const withCatalog = applyCatalogDecision(
       decision,
@@ -815,7 +904,8 @@ export class ToolPolicyRuntime {
    * live baseline.
    */
   private syncMcpTools(): boolean {
-    const needed = Object.values(this.settings.presets).some((policy) => isMcpMode(policy));
+    const needed = Object.values(this.settings.presets).some((policy) => isMcpMode(policy))
+      || [...this.states.values()].some((state) => isMcpMode(this.policy(state.agent)));
     if (needed === this.mcpRegistered) return false;
     const tools = this.hostTools();
     if (!tools) return false;
@@ -942,6 +1032,8 @@ export class ToolPolicyRuntime {
       // snapshot must join its on-demand group now, or the group stays empty and
       // the tool stays admitted for this step. A compaction that landed since
       // the last step narrows the opened groups in the same window.
+      const agent = asCreated(args[0])?.agent;
+      if (agent) await runtime.prepareWorkspace(agent);
       runtime.applyCompactionPolicyFor(args[0]);
       runtime.syncStepBaseline(args[0]);
       const set = await (current as (...inputs: unknown[]) => Promise<unknown>).apply(this, args);
@@ -1014,6 +1106,30 @@ export class ToolPolicyRuntime {
       this.warn(
         `tool-manager could not bridge PTC tool bindings (${errorMessage(error)}); grouped tools stay unbindable inside run_code`,
       );
+    }
+  }
+
+  /** Load the workspace before Host providers render schemas and the PTC SDK. */
+  private installWorkspaceAssembly(): void {
+    if (!this.workspacePolicies) return;
+    const service = this.ctx.get("systemPrompt");
+    if (!service || typeof service !== "object") return;
+    const owner = methodOwner(service, "assemble");
+    const current = owner?.assemble;
+    if (!owner || typeof current !== "function" || (current as PatchedMethod)[WORKSPACE_ASSEMBLY_MARK]) return;
+    const runtime = this;
+    const patched = (async function (this: unknown, ...args: unknown[]): Promise<unknown> {
+      const input = asRecord(args[0]);
+      const agent = (input?.scope ?? input?.agent) as AgentLike | undefined;
+      if (agent && runtime.states.has(agent)) await runtime.prepareWorkspace(agent);
+      return (current as (...inputs: unknown[]) => Promise<unknown>).apply(this, args);
+    }) as PatchedMethod;
+    patched[WORKSPACE_ASSEMBLY_MARK] = true;
+    try {
+      owner.assemble = patched;
+      this.restoreWorkspaceAssembly = () => { if (owner.assemble === patched) owner.assemble = current; };
+    } catch (error) {
+      this.warn(`tool-manager: cannot prepare workspace before prompt assembly: ${errorMessage(error)}`);
     }
   }
 
@@ -1172,6 +1288,8 @@ export class ToolPolicyRuntime {
     this.restoreSchemasBridge = undefined;
     this.restoreLegacySdkFilter?.();
     this.restoreLegacySdkFilter = undefined;
+    this.restoreWorkspaceAssembly?.();
+    this.restoreWorkspaceAssembly = undefined;
     for (const agent of [...this.states.keys()]) this.uninstall(agent);
     this.mutating = true;
     try {
@@ -1208,6 +1326,11 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+/** Compaction retention changes take effect at compaction, not by closing a group immediately. */
+function workspacePolicySignature(policy: PresetToolPolicy): string {
+  return JSON.stringify([policy.mode ?? "groups", policy.disabled, policy.groups]);
+}
+
 function asCreated(value: unknown): { agent: AgentLike } | undefined {
   if (value === null || typeof value !== "object") return undefined;
   const agent = (value as { agent?: AgentLike }).agent;
@@ -1230,6 +1353,7 @@ const STEP_FILTER_MARK = Symbol.for("dsh-tool-manager.step-filter");
 /** Cross-reload marker for the PTC binding bridge over `tools.schemas()`. */
 const SCHEMAS_BRIDGE_MARK = Symbol.for("dsh-tool-manager.schemas-bridge");
 const LEGACY_SDK_MARK = Symbol.for("dsh-tool-manager.legacy-sdk-filter");
+const WORKSPACE_ASSEMBLY_MARK = Symbol.for("dsh-tool-manager.workspace-assembly");
 type SyncPatchedMethod = ((this: unknown, ...args: unknown[]) => unknown) & Record<symbol, unknown>;
 
 type PatchedMethod = ((this: unknown, ...args: unknown[]) => Promise<unknown>) & Record<symbol, unknown>;

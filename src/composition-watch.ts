@@ -73,7 +73,7 @@ export interface CompositionWatchOptions {
    * True when this plugin's own policy — not a lost registration — hides the
    * name (a disabled tool, an on-demand group member, the plugin's own tools).
    */
-  explainedLoss?: (presetId: string | undefined, name: string) => boolean;
+  explainedLoss?: (presetId: string | undefined, name: string, agent: AgentLike) => boolean;
   /**
    * An Agent's preset binding disappeared without a mode switch: the registry
    * instance that composed it was replaced. The policy runtime tries to
@@ -217,7 +217,7 @@ export class CompositionWatch {
       }
       const lost = previous.names.filter((name) => !names.includes(name));
       if (lost.length === 0) continue;
-      const unexplained = lost.filter((name) => !(this.options.explainedLoss?.(preset, name) ?? false));
+      const unexplained = lost.filter((name) => !(this.options.explainedLoss?.(preset, name, agent) ?? false));
       if (unexplained.length > 0) void this.reportLoss(agent, preset, unexplained);
     }
   }
@@ -255,7 +255,7 @@ export class CompositionWatch {
     const reference = await this.reference(preset);
     if (reference === undefined) return;
     const missing = reference.filter(
-      (name) => !names.includes(name) && !(this.options.explainedLoss?.(preset, name) ?? false),
+      (name) => !names.includes(name) && !(this.options.explainedLoss?.(preset, name, agent) ?? false),
     );
     if (missing.length === 0) return;
     const key = `${agent.id ?? "?"}|${preset}|short|${[...missing].sort().join(",")}`;

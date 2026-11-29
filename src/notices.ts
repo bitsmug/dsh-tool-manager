@@ -17,11 +17,12 @@ export interface UserNotice {
    * repair could not work, restart DSH". They share a Session and preset, so the
    * stage is part of the identity rather than a replacement.
    */
-  kind: "reloading" | "failed";
+  kind: "reloading" | "failed" | "workspace-error";
   /** The Session that lost tools, when the notice is about one. */
   sessionId?: string;
   /** The preset it was running. */
   presetId?: string;
+  workspacePath?: string;
   message: string;
 }
 
@@ -29,6 +30,7 @@ export interface UserNoticeInput {
   kind: UserNotice["kind"];
   sessionId?: string;
   presetId?: string;
+  workspacePath?: string;
   message: string;
 }
 
@@ -68,6 +70,7 @@ export class UserNotices {
       item.kind === input.kind
       && item.sessionId === input.sessionId
       && item.presetId === input.presetId
+      && item.workspacePath === input.workspacePath
     ));
     if (duplicate !== undefined) return undefined;
     this.sequence += 1;
@@ -78,6 +81,7 @@ export class UserNotices {
       message: input.message,
       ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       ...(input.presetId === undefined ? {} : { presetId: input.presetId }),
+      ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }),
     };
     this.items.push(notice);
     if (this.items.length > LIMIT) this.items.splice(0, this.items.length - LIMIT);
@@ -96,7 +100,7 @@ export class UserNotices {
   settle(sessionId: string | undefined, presetId: string | undefined): void {
     for (let index = this.items.length - 1; index >= 0; index -= 1) {
       const item = this.items[index]!;
-      if (item.sessionId !== sessionId || item.presetId !== presetId) continue;
+      if (item.kind === "workspace-error" || item.sessionId !== sessionId || item.presetId !== presetId) continue;
       this.items.splice(index, 1);
     }
   }
