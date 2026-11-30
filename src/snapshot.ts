@@ -36,13 +36,16 @@ export async function buildSnapshot(
         }));
         model = read.model;
         const observed = observedSchemas?.(composition.id) ?? [];
-        schemas = mergeSchemas(read.schemas, observed)
+        const standingNames = new Set(read.schemas.map((schema) => schema.name));
+        // A live Session may shadow a same-named preset tool. The base catalog
+        // must keep the preset definition; Session-only names remain explicit.
+        schemas = mergeSchemas(read.schemas, observed.filter((schema) => !standingNames.has(schema.name)))
           .filter((schema) => (
             schema.name !== DISCOVERY_TOOL_NAME
             && schema.name !== PTC_TRANSPORT_NAME
             && schema.name !== MCP_FIND_TOOL_NAME
           ))
-          .map(projectSchema);
+          .map((schema) => ({ ...projectSchema(schema), source: standingNames.has(schema.name) ? "preset" : "session" }));
       } catch (error) {
         broken = error instanceof Error ? error.message : String(error);
       }

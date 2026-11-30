@@ -167,7 +167,7 @@ describe("save validation reads the same catalog as the page", () => {
     );
   });
 
-  it("skips a preset whose standing composition cannot be read", async () => {
+  it("keeps existing groups if the standing composition cannot be read", async () => {
     const h = harness();
     await h.probe.inspect("standard");
     const broken = {
@@ -181,6 +181,7 @@ describe("save validation reads the same catalog as the page", () => {
       settings,
       () => h.defaultPreset.ensure(),
       (presetId) => visiblePresetToolNames(h.presets, broken, h.catalog, presetId),
+      settings,
     );
   });
 });

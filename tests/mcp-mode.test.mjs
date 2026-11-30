@@ -276,11 +276,13 @@ describe("mcp loading mode — mode switching", () => {
 describe("mcp loading mode — save validation and snapshot", () => {
   it("does not reject a stale empty group on an mcp-mode preset", async () => {
     const presets = { compositionInventory: async () => [{ id: "standard", isDefault: true }] };
+    const settings = { presets: { standard: { mode: "mcp", disabled: [], groups: [{ name: "gone", patterns: ["missing"] }] } } };
     await assert.doesNotReject(() => assertNoEmptyGroups(
-      presets, { schemas: () => [] },
-      { presets: { standard: { mode: "mcp", disabled: [], groups: [{ name: "gone", patterns: ["missing"] }], mcp: { expose: [] } } } },
-      undefined, () => ["read"],
+      presets, { schemas: () => [] }, settings, undefined, () => ["read"], settings,
     ));
+    await assert.rejects(() => assertNoEmptyGroups(
+      presets, { schemas: () => [] }, settings, undefined, () => ["read"], { presets: {} },
+    ), /empty tool groups/);
   });
 
   it("keeps the discovery tool out of the settings catalog", async () => {

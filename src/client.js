@@ -367,18 +367,50 @@ window.__ModuleLoader__.load({
 			const occupied = groupedNames(preset, exceptKey);
 			return (preset.tools || []).filter((tool) => !disabled.has(tool.name) && !occupied.has(tool.name));
 		}
-		function groupDraftIssues(preset) {
+		function normalizedGroup(group) {
+			return {
+				name: group.name || "", description: group.description || "",
+				patterns: [...new Set(group.patterns || [])].sort(),
+				loading: groupLoading(group), disabled: [...new Set(group.disabled || [])].sort(),
+			};
+		}
+		function unchangedSavedGroup(group, policy, savedPolicy) {
+			if (!savedPolicy) return false;
+			const signature = JSON.stringify(normalizedGroup(group));
+			const matchingDisabled = (p) => JSON.stringify([...new Set(p.disabled || [])]
+				.filter((name) => (group.patterns || []).some((pattern) => matchesPattern(name, pattern))).sort());
+			return (savedPolicy.groups || []).some((old) => JSON.stringify(normalizedGroup(old)) === signature)
+				&& matchingDisabled(policy) === matchingDisabled(savedPolicy);
+		}
+		// The picker expands patterns and only lists eligible tools. Refuse edits
+		// whenever doing so could discard a wildcard or an unavailable entry.
+		function groupEditorRisk(group, preset) {
+			const eligible = new Set(eligibleGroupTools(preset, group._key).map((tool) => tool.name));
+			return (group.patterns || []).some((name) => name.includes("*") || !eligible.has(name))
+				|| (group.disabled || []).some((name) => !eligible.has(name) || !(group.patterns || []).includes(name));
+		}
+		function toolSourceBadge(tool) {
+			return tool.source === "session"
+				? h("span", { className: "tm_badge ptc", title: "会话额外工具：仅表示至少一个当前活跃会话中存在，不保证所选工作区或其他会话可用。" }, "会话工具")
+				: h("span", { className: "tm_badge native", title: "预设工具" }, "预设工具");
+		}
+		function groupDraftIssues(preset, savedPolicy) {
 			const disabled = new Set(preset.policy.disabled || []);
 			const owners = new Map();
 			const empty = [];
 			const disabledMembers = [];
+			const candidates = new Set((preset.tools || []).map((tool) => tool.name));
+			for (const name of disabled) candidates.add(name);
+			for (const group of preset.policy.groups || []) for (const pattern of group.patterns || []) if (!pattern.includes("*")) candidates.add(pattern);
+			const conflictTools = [...candidates].map((name) => ({ name }));
 			for (const group of preset.policy.groups || []) {
 				const groupDisabled = new Set(group.disabled || []);
 				const members = matchingTools(preset.tools, group.patterns);
-				if (!members.some((tool) => !disabled.has(tool.name) && !groupDisabled.has(tool.name))) {
+				if (!members.some((tool) => !disabled.has(tool.name) && !groupDisabled.has(tool.name))
+					&& !(members.length === 0 && (group.patterns || []).length > 0 && unchangedSavedGroup(group, preset.policy, savedPolicy))) {
 					empty.push(group.name || "未命名分组");
 				}
-				for (const tool of members) {
+				for (const tool of matchingTools(conflictTools, group.patterns)) {
 					if (disabled.has(tool.name)) disabledMembers.push({ tool: tool.name, group: group.name || "未命名分组" });
 					const groups = owners.get(tool.name) || [];
 					groups.push(group.name || "未命名分组");
@@ -1069,6 +1101,10 @@ window.__ModuleLoader__.load({
 			}
 
 			function openEdit(group) {
+				if (groupEditorRisk(group, preset)) {
+					setError("该分组包含通配符或当前不可见、不可编辑的工具名称，编辑器无法安全保留它们；为避免丢失已禁止编辑。不可见工具可等待恢复后重试，通配符分组不能通过此编辑器修改。");
+					return;
+				}
 				const members = matchingTools(preset.tools, group.patterns || []).map((tool) => tool.name);
 				setModal({
 					mode: "edit",
@@ -1381,16 +1417,8 @@ window.__ModuleLoader__.load({
 			function save() {
 				for (const item of draft.presets || []) {
 					if (item.broken) continue;
-					// MCP mode keeps groups for tool_find; stale default/ondemand
-					// groups should not block saving, but explicit always/off groups
-					// still carry loading semantics and must be valid.
-					let checkItem = item;
-					if (item.policy.mode === "mcp") {
-						const groups = (item.policy.groups || []).filter((group) => group.loading === "always" || group.loading === "off");
-						if (groups.length === 0) continue;
-						checkItem = { ...item, policy: { ...item.policy, groups } };
-					}
-					const issues = groupDraftIssues(checkItem);
+					const saved = (snapshot.presets || []).find((entry) => entry.id === item.id);
+					const issues = groupDraftIssues(item, saved && saved.policy);
 					if (issues.disabledMembers.length) {
 						const issue = issues.disabledMembers[0];
 						setError("Preset “" + item.id + "”中的已关闭工具“" + issue.tool + "”落在分组“" + issue.group + "”的匹配范围内。Preset 级已关闭工具不能与分组重叠，请从分组移除该工具或取消它的关闭状态。");
@@ -1551,6 +1579,7 @@ window.__ModuleLoader__.load({
 				const key = group._key;
 				const open = !!expanded[key];
 				const members = matchingTools(preset.tools, group.patterns);
+				const unavailablePatterns = (group.patterns || []).filter((pattern) => matchingTools(preset.tools, [pattern]).length === 0);
 				const estimate = groupTokens.get(key) || null;
 				const title = (group.name || "").trim() || "未命名分组";
 				const loading = groupLoading(group);
@@ -1582,11 +1611,13 @@ window.__ModuleLoader__.load({
 									: "估算（" + unitNote + "）：组内工具 " + formatTokenAmount(estimate.schema) + " tok · 关闭时目录行 " + formatTokenAmount(estimate.catalog) + " tok · 收起净省 " + formatTokenAmount(estimate.net) + " tok/轮")
 								: null,
 						loading === "off" ? null : h("span", { className: "tm_group_count" }, members.length + " 个工具"),
+						unavailablePatterns.length ? h("span", { className: "tm_badge off", title: unavailablePatterns.join("、") }, unavailablePatterns.length + " 项当前不可见") : null,
 						h("button", { className: "tm_btn", onClick: () => openEdit(group) }, "编辑"),
 						h("button", { className: "tm_btn", onClick: () => deleteGroup(key) }, "删除"),
 					),
-					open ? h("div", { className: "tm_group_body" }, members.length
-						? members.map((tool) => {
+					open ? h("div", { className: "tm_group_body" },
+						unavailablePatterns.length ? h("div", { className: "tm_notice" }, "以下配置当前没有匹配的工具，会原样保留：", unavailablePatterns.join("、")) : null,
+						members.length ? members.map((tool) => {
 							const tokens = toolTokens(tool);
 							const status = memberStatus(tool);
 							const memberTag = loading === "off" ? "div" : "label";
@@ -1599,12 +1630,12 @@ window.__ModuleLoader__.load({
 									onChange: (event) => setGroupMemberDisabled(key, tool.name, !event.target.checked),
 								}),
 								h("span", null,
-									h("div", { className: "tm_tool_name" }, tool.name, h("span", { className: "tm_badge " + status.className }, status.label), tokenBadge(tokens, "估算（" + unitNote + "）：" + formatTokenAmount(tokens) + " tok/轮")),
+									h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool), h("span", { className: "tm_badge " + status.className }, status.label), tokenBadge(tokens, "估算（" + unitNote + "）：" + formatTokenAmount(tokens) + " tok/轮")),
 									h("div", { className: "tm_tool_desc", title: tool.description }, tool.description),
 								),
 							);
 						})
-						: h("div", { className: "tm_error" }, "无效空组：请编辑并选择至少一个可用工具，或删除该组。"),
+						: h("div", { className: "tm_notice" }, "当前目录没有匹配工具；未修改的已保存分组可保留，新增或修改的空组不能保存。"),
 					) : null,
 				);
 			}
@@ -1624,7 +1655,7 @@ window.__ModuleLoader__.load({
 						onChange: () => { if (!owner) toggleTool(tool.name); },
 					}),
 					h("span", null,
-						h("div", { className: "tm_tool_name" }, tool.name,
+						h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool),
 							enabled ? h("span", { className: "tm_badge live" }, "常驻") : h("span", { className: "tm_badge off" }, "关闭"),
 							owner && filter === "disabled"
 								? h("span", null,
@@ -2012,7 +2043,7 @@ window.__ModuleLoader__.load({
 										},
 									}),
 									h("span", null,
-										h("div", { className: "tm_tool_name" }, tool.name,
+										h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool),
 											disabled.has(tool.name) ? h("span", { className: "tm_badge off" }, "已关闭")
 												: modalGroupDisabled.has(tool.name) ? h("span", { className: "tm_badge off" }, "禁用")
 												: (!modalEligibleNames.has(tool.name) ? h("span", { className: "tm_badge off" }, "其他组") : null)),

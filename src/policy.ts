@@ -233,6 +233,25 @@ export function groupPolicyIssues(
   return { emptyGroups, disabledMembers, duplicateMembers };
 }
 
+/** Only an unchanged persisted group with configured patterns may survive an empty live catalog. */
+export function isUnchangedUnavailableGroup(
+  policy: PresetToolPolicy,
+  baseline: PresetToolPolicy | undefined,
+  name: string,
+): boolean {
+  const next = policy.groups.find((group) => group.name === name);
+  const previous = baseline?.groups.find((group) => group.name === name);
+  if (!next || !previous || next.patterns.length === 0) return false;
+  const signature = (group: ToolGroupPolicy) => JSON.stringify({
+    name: group.name, description: group.description ?? "",
+    patterns: [...new Set(group.patterns)].sort(),
+    loading: group.loading ?? "ondemand", disabled: [...new Set(group.disabled ?? [])].sort(),
+  });
+  if (signature(next) !== signature(previous)) return false;
+  const relevant = (disabled: readonly string[]) => disabled.filter((item) => matchesAnyPattern(item, next.patterns)).sort();
+  return JSON.stringify(relevant(policy.disabled)) === JSON.stringify(relevant(baseline!.disabled));
+}
+
 export function hiddenTools(
   policy: PresetToolPolicy,
   toolNames: readonly string[],

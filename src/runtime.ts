@@ -415,6 +415,22 @@ export class ToolPolicyRuntime {
     return [...(this.observedSchemas.get(presetId)?.values() ?? [])];
   }
 
+  /** Current, unmasked baselines of real live Sessions, never historical probes. */
+  liveSessionSchemasFor(presetId: string): ToolSchemaLike[] {
+    const presets = resolvePresets(this.presets);
+    if (!presets) return [];
+    const schemas = new Map<string, ToolSchemaLike>();
+    for (const state of this.states.values()) {
+      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID || presets.composedPreset(state.agent.ctx) !== presetId) continue;
+      for (const schema of state.baselineSchemas) {
+        // Same-named registrations may differ by Session. Keep the first live
+        // observation instead of presenting a historical definition as current.
+        if (!schemas.has(schema.name)) schemas.set(schema.name, schema);
+      }
+    }
+    return [...schemas.values()];
+  }
+
   private installLocalPolicy(state: AgentState): void {
     const scopedTools = state.agent.ctx.get<ToolRuntimeLike>("tools");
     state.guard = scopedTools?.guard?.((execution) => {

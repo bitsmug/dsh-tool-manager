@@ -164,21 +164,17 @@ describe("tool-manager save validation", () => {
     );
   });
 
-  it("does not reject an uninspectable or broken preset", async () => {
+  it("preserves unchanged groups but refuses edits when the catalog cannot be inspected", async () => {
     const inventory = [
       { id: "broken", trust: "user", isDefault: false, broken: "bad composition" },
       { id: "unavailable", trust: "user", isDefault: false },
     ];
-    await assertNoEmptyGroups(
-      presetService(inventory),
-      toolService({}),
-      {
-        presets: {
-          broken: { disabled: [], groups: [{ name: "Old", patterns: [] }] },
-          unavailable: { disabled: [], groups: [{ name: "Old 2", patterns: [] }] },
-        },
-      },
-    );
+    const settings = { presets: {
+      broken: { disabled: [], groups: [{ name: "Old", patterns: ["one"] }] },
+      unavailable: { disabled: [], groups: [{ name: "Old 2", patterns: ["two"] }] },
+    } };
+    await assert.doesNotReject(() => assertNoEmptyGroups(presetService(inventory), toolService({}), settings, undefined, undefined, settings));
+    await assert.rejects(() => assertNoEmptyGroups(presetService(inventory), toolService({}), settings), /catalog is unavailable/);
   });
 
   // A plugin may register tools into each Agent's OWN scope rather than the
@@ -257,18 +253,32 @@ describe("tool-manager save validation", () => {
     );
   });
 
-  it("skips a preset whose merged catalog cannot be read", async () => {
+  it("preserves an unchanged configured group while its tools are unavailable", async () => {
     const schemas = { standard: ["read"] };
-    await assertNoEmptyGroups(
-      presetService([{ id: "standard", trust: "system", isDefault: true }], schemas),
-      toolService(schemas),
-      {
-        presets: {
-          standard: { disabled: [], groups: [{ name: "Unknown", patterns: ["anything"] }] },
-        },
-      },
-      undefined,
-      () => undefined,
-    );
+    const presets = presetService([{ id: "standard" }], schemas), tools = toolService(schemas);
+    const baseline = { presets: { standard: { disabled: [], groups: [{ name: "Old", patterns: ["offline_tool"] }] } } };
+    const next = { presets: { standard: { disabled: ["read"], groups: [{ name: "Old", patterns: ["offline_tool"] }] } } };
+    await assert.doesNotReject(() => assertNoEmptyGroups(presets, tools, next, undefined, () => schemas.standard, baseline));
+    const changed = { presets: { standard: { ...next.presets.standard, groups: [{ name: "Old", description: "changed", patterns: ["offline_tool"] }] } } };
+    await assert.rejects(() => assertNoEmptyGroups(presets, tools, changed, undefined, () => schemas.standard, baseline), /empty tool groups/);
+    await assert.rejects(() => assertNoEmptyGroups(presets, tools, next, undefined, () => schemas.standard, { presets: {} }), /empty tool groups/);
+  });
+
+  it("still rejects explicit conflicts among currently unavailable names", async () => {
+    const schemas = { standard: ["read"] };
+    const presets = presetService([{ id: "standard" }], schemas), tools = toolService(schemas);
+    const base = { presets: { standard: { disabled: [], groups: [{ name: "Old", patterns: ["gone"] }] } } };
+    const duplicate = { presets: { standard: { disabled: [], groups: [...base.presets.standard.groups, { name: "New", patterns: ["gone"] }] } } };
+    await assert.rejects(() => assertNoEmptyGroups(presets, tools, duplicate, undefined, () => schemas.standard, base), /multiple groups/);
+    const disabled = { presets: { standard: { disabled: ["gone"], groups: base.presets.standard.groups } } };
+    await assert.rejects(() => assertNoEmptyGroups(presets, tools, disabled, undefined, () => schemas.standard, base), /disabled tool/);
+  });
+
+  it("preserves unchanged groups when the merged catalog cannot be read", async () => {
+    const schemas = { standard: ["read"] };
+    const settings = { presets: { standard: { disabled: [], groups: [{ name: "Unknown", patterns: ["anything"] }] } } };
+    const presets = presetService([{ id: "standard", trust: "system", isDefault: true }], schemas);
+    await assertNoEmptyGroups(presets, toolService(schemas), settings, undefined, () => undefined, settings);
+    await assert.rejects(() => assertNoEmptyGroups(presets, toolService(schemas), settings, undefined, () => undefined), /catalog is unavailable/);
   });
 });

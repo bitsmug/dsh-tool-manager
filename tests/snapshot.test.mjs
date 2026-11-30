@@ -19,6 +19,22 @@ describe("snapshot schema merging", () => {
     assert.equal(merged.find((item) => item.name === "read").description, "newer scoped schema");
   });
 
+  it("marks current session-only tools and never replaces a preset definition", async () => {
+    const presets = {
+      compositionInventory: async () => [{ id: "standard", isDefault: true }],
+      acquireScope: async () => ({ key: "scope", async [Symbol.asyncDispose]() {} }),
+    };
+    const tools = { schemas: () => [schema("read", "preset version")] };
+    const snapshot = await buildSnapshot(presets, tools, { presets: {} }, 0, "config", () => [
+      schema("read", "session shadow"), schema("schedule_create", "session only"),
+    ]);
+    const [read, schedule] = snapshot.presets[0].tools;
+    assert.equal(read.description, "preset version");
+    assert.equal(read.source, "preset");
+    assert.equal(schedule.name, "schedule_create");
+    assert.equal(schedule.source, "session");
+  });
+
   it("reads standing schemas through acquireScope and always releases the lease", async () => {
     const released = [];
     const presets = {

@@ -118,6 +118,8 @@ export interface ToolSchemaView {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
+  /** Session-only means at least one current live Session supplies the tool. */
+  source?: "preset" | "session";
   /** Estimated resident tokens for this tool's schema, when supplied by a snapshot. */
   tokens?: number;
 }

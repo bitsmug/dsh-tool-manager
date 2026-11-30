@@ -29,6 +29,34 @@ function resumedSession() {
 }
 
 describe("ToolPolicyRuntime restart recovery", () => {
+  it("reports current real session baselines without probe or history", async () => {
+    const handlers = new Map();
+    const mk = (id, preset, names) => {
+      const ctx = { preset, get: key => key === "tools" ? { schemas: () => names.map(name => ({ name, description: id, parameters: {} })), restrict: () => () => {} } : undefined, on: () => () => {} };
+      return { id, ctx };
+    };
+    const firstNames = ["first_tool"];
+    const first = mk("first", "standard", firstNames);
+    const second = mk("second", "standard", ["second_tool"]);
+    const other = mk("other", "ptc", ["different_tool"]);
+    const probe = mk(TOOL_MANAGER_PROBE_SESSION_ID, "standard", ["probe_only"]);
+    const hostTools = { schemas: () => [], register: () => () => {} };
+    const context = { get: key => key === "tools" ? hostTools : key === "agents" ? { list: () => [probe, first, second, other] } : undefined, on: (event, listener) => handlers.set(event, listener) };
+    const presets = { composedPreset: ctx => ctx.preset };
+    const runtime = new ToolPolicyRuntime(context, presets, { presets: {} });
+    runtime.start();
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["first_tool", "second_tool"]);
+    firstNames.splice(0, 1);
+    handlers.get("tools/change")();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["second_tool"], "unregistered tools do not persist as live observations");
+    handlers.get("agent/disposed")({ agent: first });
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["second_tool"]);
+    handlers.get("agent/disposed")({ agent: second });
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard"), []);
+    assert.deepEqual(runtime.liveSessionSchemasFor("ptc").map(item => item.name), ["different_tool"]);
+    await runtime.dispose();
+  });
   it("records tools that only exist in a live Agent scope", async () => {
     const scopedSchemas = ["read", "subagent"].map((name) => ({ name, description: name, parameters: {} }));
     const standingSchemas = [{ name: "read", description: "read", parameters: {} }];

@@ -122,7 +122,7 @@ describe("session default preset composition order", () => {
     assert.equal(calls, 2);
   });
 
-  it("composes the default before probing any cold preset", async () => {
+  it("composes the default without treating a probe as a real session", async () => {
     const order = [];
     const presets = {
       composedPreset: () => undefined,
@@ -154,14 +154,11 @@ describe("session default preset composition order", () => {
     await catalog.ensureAll();
 
     assert.equal(order[0], "compose:<default>");
-    assert.deepEqual(
-      order.filter((entry) => entry.startsWith("probe:")),
-      ["probe:standard", "probe:cordis"],
-    );
-    assert.deepEqual(catalog.schemasFor("cordis").map((item) => item.name), ["cordis-tool"]);
+    assert.deepEqual(order.filter((entry) => entry.startsWith("probe:")), []);
+    assert.deepEqual(catalog.schemasFor("cordis"), [], "cold catalogs add no invented session tools");
   });
 
-  it("answers a preset with a live agent without composing or probing", async () => {
+  it("answers from current live-session observations without probing", async () => {
     const live = { schemas: () => [schema("pwsh")] };
     const agent = {
       ctx: {
@@ -202,7 +199,7 @@ describe("session default preset composition order", () => {
     assert.deepEqual(catalog.schemasFor("standard").map((item) => item.name), ["pwsh"]);
   });
 
-  it("keeps the live catalog stable across a transient scoped-tool gap", async () => {
+  it("reflects current session tools instead of retaining stale observations", async () => {
     let liveSchemas = [
       schema("pwsh"),
       { ...schema("subagent"), description: "first delegation schema" },
@@ -233,7 +230,7 @@ describe("session default preset composition order", () => {
       defaultPreset: new DefaultPresetMount({
         acquireScope: async () => { throw new Error("must not compose for a live preset"); },
       }, () => {}),
-      observed: () => [],
+      observed: () => liveSchemas,
     });
 
     await catalog.ensureAll();
@@ -246,17 +243,13 @@ describe("session default preset composition order", () => {
     liveSchemas = [schema("pwsh")];
     await catalog.ensureAll();
     const duringGap = catalog.schemasFor("standard");
-    assert.deepEqual(duringGap.map((item) => item.name), [
-      "pwsh",
-      "subagent",
-      "list_subagent_models",
-    ]);
+    assert.deepEqual(duringGap.map((item) => item.name), ["pwsh"]);
     assert.deepEqual(
       policyOrphans(
         { disabled: ["subagent", "list_subagent_models"], groups: [] },
         duringGap.map((item) => item.name),
       ).disabled,
-      [],
+      ["subagent", "list_subagent_models"],
     );
 
     liveSchemas = [

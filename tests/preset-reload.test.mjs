@@ -200,9 +200,9 @@ describe("agent preset registry reload", () => {
 
     const waited = reads;
     await snapshotOf(h);
-    // One roster read for the catalog, one for the snapshot itself: a settled
-    // instance costs no polls.
-    assert.equal(reads - waited, 2, "a settled instance answers without waiting again");
+    // The session-only catalog does not poll the roster; only the snapshot
+    // needs one read, and a settled instance performs no waiting loop.
+    assert.equal(reads - waited, 1, "a settled instance answers without waiting again");
   });
 
   it("composes the session default once per registry instance", async () => {

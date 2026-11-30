@@ -20,6 +20,7 @@ import { CompositionWatch } from "./composition-watch.js";
 import { ToolManagerConfigStore } from "./config.js";
 import {
   groupPolicyIssues,
+  isUnchangedUnavailableGroup,
   matchesAnyPattern,
   normalizeGenerationSettings,
   normalizeSettings,
@@ -289,92 +290,36 @@ export class DefaultPresetMount {
   }
 }
 
-/** Lazily probed catalogs plus the observer-visible schemas of one Preset. */
+/** Current live-session additions to the direct preset-scope catalog. */
 export interface PresetCatalog {
-  /** Every schema known for one Preset, for the page's per-Preset catalog. */
   schemasFor(presetId: string): ToolSchemaLike[];
-  /** Probe one Preset on demand so `schemasFor` can answer for it. */
+  /** Compose the default before a consumer acquires a preset scope. */
   ensure(presetId: string): Promise<void>;
-  /** Probe every Preset the roster supplies, so the page can list all of them. */
   ensureAll(): Promise<void>;
 }
 
 export interface PresetCatalogOptions {
-  context: ContextLike;
-  presets: AgentPresetsSource;
-  probe: PresetSchemaProbe;
   defaultPreset: DefaultPresetMount;
-  /** Schemas observed on live Agents of one Preset, without probing. */
+  /** Current, unmasked baselines of real live Agents of one Preset. */
   observed: (presetId: string) => readonly ToolSchemaLike[];
 }
 
 /**
  * Build the per-Preset catalog readers shared by the snapshot and save paths.
  *
- * A Preset with a live Agent answers from that Agent, so probing — and the
- * mount it needs — is skipped where the live view is authoritative. Every cold
- * Preset is probed only after the session default is composed (see
- * {@link DefaultPresetMount}), which is what keeps the mount order that mode
- * switching depends on.
+ * Standing registrations are read directly under a Preset revision lease.
+ * This catalog adds only currently live Sessions; no probe or historical
+ * observation is treated as evidence that a tool is currently available.
  */
 export function createPresetCatalog(options: PresetCatalogOptions): PresetCatalog {
-  const { context, presets, probe, defaultPreset, observed } = options;
-  // Tool registries emit their change edge before every Agent-scoped plugin has
-  // necessarily finished reconciling. A settings-page request can therefore
-  // sample a live Agent while one or more dynamic tools are in that transient
-  // gap. Keep the union of completed live/probe observations so a later short
-  // sample cannot make a real tool alternate between present and orphaned.
-  const catalogedSchemas = new Map<string, ToolSchemaLike[]>();
-  const pendingCatalogs = new Map<string, Promise<ToolSchemaLike[]>>();
-  let instance: AgentPresetsLike | undefined;
-
-  /**
-   * Read the live registry, dropping what the retired instance taught us.
-   *
-   * A reloaded registry mounts new standing compositions: a schema proven on
-   * the old instance describes a composition nothing owns any more, and the
-   * Preset ids it was keyed by may not even exist in the new roster.
-   */
-  const readPresets = (): AgentPresetsLike | undefined => {
-    const next = resolvePresets(presets);
-    if (next === instance) return next;
-    instance = next;
-    catalogedSchemas.clear();
-    pendingCatalogs.clear();
-    return next;
-  };
-
-  const remember = (presetId: string, schemas: readonly ToolSchemaLike[]): ToolSchemaLike[] => {
-    const merged = mergeSchemas(catalogedSchemas.get(presetId) ?? [], schemas);
-    catalogedSchemas.set(presetId, merged);
-    return merged;
-  };
-
-  const catalogSchemas = async (presetId: string): Promise<ToolSchemaLike[]> => {
-    const current = readPresets();
-    const live = current ? livePresetSchemas(context, current, presetId) : undefined;
-    if (live) return remember(presetId, live);
-    await defaultPreset.ensure();
-    let pending = pendingCatalogs.get(presetId);
-    if (!pending) {
-      pending = probe.inspect(presetId).then((schemas) => remember(presetId, schemas))
-        .finally(() => pendingCatalogs.delete(presetId));
-      pendingCatalogs.set(presetId, pending);
-    }
-    return pending;
-  };
-
+  const { defaultPreset, observed } = options;
+  // Preset scopes are read directly by buildSnapshot / schemasForPreset. This
+  // supplemental catalog contains only real live-session baselines: a shared
+  // probe is not a real Session and past observations are not current tools.
   return {
-    schemasFor: (presetId) => mergeSchemas(catalogedSchemas.get(presetId) ?? [], observed(presetId)),
-    ensure: async (presetId) => {
-      await catalogSchemas(presetId);
-    },
-    ensureAll: async () => {
-      const current = readPresets();
-      if (!current) return;
-      const inventory = await current.compositionInventory();
-      await Promise.all(inventory.filter((item) => !item.broken).map((item) => catalogSchemas(item.id)));
-    },
+    schemasFor: (presetId) => [...observed(presetId)],
+    ensure: async () => { await defaultPreset.ensure(); },
+    ensureAll: async () => { await defaultPreset.ensure(); },
   };
 }
 
@@ -431,11 +376,8 @@ export function apply(ctx: unknown): void {
   // and a Session resumed in another preset would otherwise take that place.
   void defaultPreset.ensure();
   const catalog = createPresetCatalog({
-    context,
-    presets: presetsSource,
-    probe,
     defaultPreset,
-    observed: (presetId) => runtime.observedSchemasFor(presetId),
+    observed: (presetId) => runtime.liveSessionSchemasFor(presetId),
   });
   const ensureAllPresetSchemas = (): Promise<void> => catalog.ensureAll();
   let presetMutation = false;
@@ -658,7 +600,7 @@ export function apply(ctx: unknown): void {
           if (!inventory.some((item) => item.id === presetId)) throw new Error(`unknown preset ${JSON.stringify(presetId)}`);
           await defaultPreset.ensure();
           const standing = await schemasForPreset(live.presets, live.tools, presetId);
-          const schemas = mergeSchemas(standing, await catalog.schemasFor(presetId))
+          const schemas = mergeSchemas(await catalog.schemasFor(presetId), standing)
             .filter((schema) => (
               schema.name !== DISCOVERY_TOOL_NAME
               && schema.name !== PTC_TRANSPORT_NAME
@@ -709,7 +651,7 @@ export function apply(ctx: unknown): void {
           if (!inventory.some((item) => item.id === presetId)) throw new Error(`unknown preset ${JSON.stringify(presetId)}`);
           await defaultPreset.ensure();
           const standing = await schemasForPreset(live.presets, live.tools, presetId);
-          const schemas = mergeSchemas(standing, await catalog.schemasFor(presetId))
+          const schemas = mergeSchemas(await catalog.schemasFor(presetId), standing)
             .filter((schema) => (
               schema.name !== DISCOVERY_TOOL_NAME
               && schema.name !== PTC_TRANSPORT_NAME
@@ -945,7 +887,15 @@ export function apply(ctx: unknown): void {
           // The page's own `generation` key decides that setting: an explicit
           // null follows the default model again, while a page loaded before the
           // setting existed omits it and keeps the stored choice (see policy.ts).
-          const next = settingsForSave(body?.settings, config.get());
+          const baseline = config.get();
+          const next = settingsForSave(body?.settings, baseline);
+          // An incomplete roster must never erase another preset's saved
+          // strategy just because it is absent from this page snapshot.
+          const inventory = await live.presets.compositionInventory();
+          const listed = new Set(inventory.map((item) => item.id));
+          for (const [id, policy] of Object.entries(baseline.presets)) {
+            if (!listed.has(id) && !Object.hasOwn(next.presets, id)) next.presets[id] = policy;
+          }
           // Save validation must read the same catalog the page rendered. A
           // standing-only read misses every tool a plugin registers into each
           // Agent's own scope — `dsh-schedule` attaches `schedule_*` to every
@@ -958,6 +908,7 @@ export function apply(ctx: unknown): void {
             next,
             () => defaultPreset.ensure(),
             (presetId) => visiblePresetToolNames(live.presets, live.tools, catalog, presetId),
+            baseline,
           );
           if (presetMutation) throw new Error("正在创建预设，请完成后再保存");
           await config.replace(next, expectedRevision);
@@ -1018,17 +969,6 @@ export function apply(ctx: unknown): void {
   }, "dsh-tool-manager runtime");
 }
 
-function livePresetSchemas(
-  context: ContextLike,
-  presets: AgentPresetsLike,
-  presetId: string,
-): ToolSchemaLike[] | undefined {
-  const agents = context.get<AgentRegistryLike>("agents");
-  const existing = agents?.list().find((agent) => presets.composedPreset(agent.ctx) === presetId);
-  if (!existing) return undefined;
-  return existing.ctx.get<ToolRuntimeLike>("tools")?.schemas(existing) ?? [];
-}
-
 function warn(context: ContextLike, message: string): void {
   context.get<{ warn?(format: unknown, ...rest: unknown[]): void }>("logger")?.warn?.(message);
 }
@@ -1044,12 +984,11 @@ function info(context: ContextLike, message: string): void {
 
 /**
  * Every tool name the page can show for one Preset: the standing composition
- * unioned with the Agent-scoped registrations the probe and live Agents
- * observed.
+ * unioned with currently live Agent-scoped registrations. Historical probes
+ * are not part of the catalog.
  *
- * Returns `undefined` when the standing composition cannot be read at all, so
- * the save path keeps its historical "an uninspectable Preset is not validated"
- * behaviour instead of reporting every group as empty.
+ * Returns `undefined` if the standing composition cannot be read: unchanged
+ * saved groups may be kept, but new or modified groups cannot be validated.
  */
 export async function visiblePresetToolNames(
   presets: AgentPresetsLike,
@@ -1075,51 +1014,62 @@ export async function assertNoEmptyGroups(
    * Reads the tool names one Preset can actually expose. Callers that have a
    * merged catalog must pass it: a standing-only read misses the tools plugins
    * register into each Agent's own scope, which the page lists and the runtime
-   * happily opens. `undefined` skips that Preset.
+   * happily opens. `undefined` permits only unchanged saved groups.
    */
   toolNamesFor?: (presetId: string) => Promise<string[] | undefined> | string[] | undefined,
+  baseline?: ToolManagerSettings,
 ): Promise<void> {
   const inventory = await presets.compositionInventory();
   const inspectable = new Map(inventory.map((item) => [item.id, item]));
-  for (const [presetId, entryPolicy] of Object.entries(settings.presets)) {
-    // MCP-mode presets keep groups for their tool_find catalog; a stale
-    // default/ondemand group should not block saving that mode, while explicit
-    // always/off groups still carry loading semantics and must be valid.
-    let policy = entryPolicy;
-    if (policy.mode === "mcp") {
-      const groups = policy.groups.filter((group) => group.loading === "always" || group.loading === "off");
-      if (groups.length === 0) continue;
-      policy = { ...policy, groups };
-    }
+  for (const [presetId, policy] of Object.entries(settings.presets)) {
     if (policy.groups.length === 0) continue;
     const composition = inspectable.get(presetId);
-    if (!composition || composition.broken) continue;
     let names: string[] | undefined;
-    try {
-      await composeDefaultFirst?.();
-      names = toolNamesFor
-        ? await toolNamesFor(presetId)
-        : (await schemasForPreset(presets, tools, presetId)).map((schema) => schema.name);
-    } catch {
+    if (composition && !composition.broken) {
+      try {
+        await composeDefaultFirst?.();
+        names = toolNamesFor
+          ? await toolNamesFor(presetId)
+          : (await schemasForPreset(presets, tools, presetId)).map((schema) => schema.name);
+      } catch {
+        names = undefined;
+      }
+    }
+    if (names === undefined) {
+      if (policy.groups.some((group) => !isUnchangedUnavailableGroup(policy, baseline?.presets[presetId], group.name))) {
+        throw new Error(`Preset ${JSON.stringify(presetId)} tool catalog is unavailable; cannot validate new or modified groups.`);
+      }
+      // Unchanged groups are already persisted, so keep them without guessing.
       continue;
     }
-    if (names === undefined) continue;
+    // Names explicitly configured still participate in conflicts even when the
+    // registry temporarily cannot observe them; never invent them as available.
+    const candidates = new Set([...names, ...policy.disabled]);
+    for (const group of policy.groups) for (const pattern of group.patterns) if (!pattern.includes("*")) candidates.add(pattern);
+    const conflicts = groupPolicyIssues(policy, [...candidates]);
     const issues = groupPolicyIssues(policy, names);
-    if (issues.disabledMembers.length > 0) {
-      const issue = issues.disabledMembers[0]!;
+    if (conflicts.disabledMembers.length > 0) {
+      const issue = conflicts.disabledMembers[0]!;
       throw new Error(
         `Preset ${JSON.stringify(presetId)} has disabled tool ${JSON.stringify(issue.tool)} inside the patterns of group ${JSON.stringify(issue.groups[0])}. Preset-level disabled tools cannot overlap group patterns; remove the tool from the group or enable it globally.`,
       );
     }
-    if (issues.duplicateMembers.length > 0) {
-      const issue = issues.duplicateMembers[0]!;
+    if (conflicts.duplicateMembers.length > 0) {
+      const issue = conflicts.duplicateMembers[0]!;
       throw new Error(
         `Preset ${JSON.stringify(presetId)} assigns tool ${JSON.stringify(issue.tool)} to multiple groups: ${issue.groups.map((name) => JSON.stringify(name)).join(", ")}. Each tool may belong to only one group.`,
       );
     }
-    if (issues.emptyGroups.length > 0) {
+    const empty = issues.emptyGroups.filter((name) => {
+      const group = policy.groups.find((item) => item.name === name);
+      // MCP previously permitted stale default/on-demand groups; preserve that
+      // behavior only for existing unchanged groups, never for newly made ones.
+      if (!group || names.some((item) => matchesAnyPattern(item, group.patterns))) return true;
+      return !isUnchangedUnavailableGroup(policy, baseline?.presets[presetId], name);
+    });
+    if (empty.length > 0) {
       throw new Error(
-        `Preset ${JSON.stringify(presetId)} has empty tool groups: ${issues.emptyGroups.map((name) => JSON.stringify(name)).join(", ")}. Each group must contain at least one available tool.`,
+        `Preset ${JSON.stringify(presetId)} has empty tool groups: ${empty.map((name) => JSON.stringify(name)).join(", ")}. Each new or modified group must contain at least one available tool.`,
       );
     }
   }
