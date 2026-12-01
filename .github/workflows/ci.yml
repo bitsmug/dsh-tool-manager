@@ -18,3 +18,16 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Verify committed distribution matches source
+        run: |
+          git diff --exit-code -- dist
+          test -z "$(git ls-files --others --exclude-standard -- dist)"
+      - name: Install from a clean Git checkout
+        run: |
+          npm install --global pnpm@11
+          consumer="$(mktemp -d)"
+          printf '{"name":"git-install-test","private":true,"version":"1.0.0"}\n' > "$consumer/package.json"
+          pnpm --dir "$consumer" add "git+file://$GITHUB_WORKSPACE"
+          test -f "$consumer/node_modules/dsh-tool-manager/dist/client.js"
+          test -f "$consumer/node_modules/dsh-tool-manager/cordis.patch.yml"
+          node --input-type=module -e 'await import(process.argv[1])' "$consumer/node_modules/dsh-tool-manager/dist/index.js"

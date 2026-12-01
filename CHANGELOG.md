@@ -3,6 +3,12 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- GitHub 安装时直接提供已构建的 Host 和 Client 产物，不再需要手动构建打包或批准安装脚本。
+
 ## [1.7.0]
 
 ### Added
