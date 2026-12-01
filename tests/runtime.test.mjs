@@ -46,6 +46,8 @@ describe("ToolPolicyRuntime restart recovery", () => {
     const runtime = new ToolPolicyRuntime(context, presets, { presets: {} });
     runtime.start();
     assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["first_tool", "second_tool"]);
+    assert.equal(runtime.liveSessionCountFor("standard"), 2, "the internal probe is not a live session");
+    assert.equal(runtime.liveSessionCountFor("ptc"), 1);
     firstNames.splice(0, 1);
     handlers.get("tools/change")();
     await new Promise(resolve => setImmediate(resolve));
@@ -54,6 +56,7 @@ describe("ToolPolicyRuntime restart recovery", () => {
     assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["second_tool"]);
     handlers.get("agent/disposed")({ agent: second });
     assert.deepEqual(runtime.liveSessionSchemasFor("standard"), []);
+    assert.equal(runtime.liveSessionCountFor("standard"), 0);
     assert.deepEqual(runtime.liveSessionSchemasFor("ptc").map(item => item.name), ["different_tool"]);
     await runtime.dispose();
   });

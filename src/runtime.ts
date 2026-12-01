@@ -415,13 +415,26 @@ export class ToolPolicyRuntime {
     return [...(this.observedSchemas.get(presetId)?.values() ?? [])];
   }
 
+  /** Number of tracked live Sessions contributing to one Preset's catalog. */
+  liveSessionCountFor(presetId: string): number {
+    let count = 0;
+    for (const state of this.states.values()) {
+      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID) continue;
+      if ((this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent)) === presetId) count++;
+    }
+    return count;
+  }
+
   /** Current, unmasked baselines of real live Sessions, never historical probes. */
   liveSessionSchemasFor(presetId: string): ToolSchemaLike[] {
-    const presets = resolvePresets(this.presets);
-    if (!presets) return [];
     const schemas = new Map<string, ToolSchemaLike>();
     for (const state of this.states.values()) {
-      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID || presets.composedPreset(state.agent.ctx) !== presetId) continue;
+      // The current registry can lose a live Agent's composition binding after
+      // a reload. Use the same session/last-binding fallback as policy, so the
+      // settings catalog does not drop a session that is still running it.
+      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID) continue;
+      const actualPreset = this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent);
+      if (actualPreset !== presetId) continue;
       for (const schema of state.baselineSchemas) {
         // Same-named registrations may differ by Session. Keep the first live
         // observation instead of presenting a historical definition as current.

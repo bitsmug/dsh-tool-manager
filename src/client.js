@@ -73,6 +73,24 @@ window.__ModuleLoader__.load({
 			});
 		}
 
+		// Only catalog fields may cross this boundary: configuration and revision
+		// remain tied to the snapshot on which the user's draft was based.
+		function mergeLiveCatalog(current, incoming) {
+			if (!current || !Array.isArray(current.presets) || !incoming || !Array.isArray(incoming.presets)) return current;
+			const byId = new Map(incoming.presets.filter((p) => p && typeof p.id === "string").map((p) => [p.id, p]));
+			return { ...current, presets: current.presets.map((preset) => {
+				const next = byId.get(preset.id);
+				if (!next || next.broken || !Array.isArray(next.tools) || !next.tools.every((tool) => tool && typeof tool.name === "string")) return preset;
+				return { ...preset, tools: next.tools,
+					...(Number.isSafeInteger(next.liveSessionCount) && next.liveSessionCount >= 0 ? { liveSessionCount: next.liveSessionCount } : {}),
+					...(next.transport === "native" || next.transport === "ptc" ? { transport: next.transport } : {}),
+					...(typeof next.constantTokens === "number" && Number.isFinite(next.constantTokens) ? { constantTokens: next.constantTokens } : {}),
+				};
+			}) };
+		}
+		function groupOpenForQuery(expanded, key, members, needle) {
+			return !!expanded[key] || (!!needle && members.some((tool) => matchesQuery(tool, needle)));
+		}
 		function clone(value) { return JSON.parse(JSON.stringify(value)); }
 		function newKey() { return "g-" + Math.random().toString(36).slice(2, 10); }
 		function withGroupKeys(value) {
@@ -805,7 +823,7 @@ window.__ModuleLoader__.load({
 				return api("/snapshot").then((value) => {
 					const next = withGroupKeys(value);
 					setSnapshot(value); setDraft(next); setModal(null); setAutoPreview(null); setCopyDialog(null); setAutoGroupError("");
-					setActive((current) => current && value.presets.some((p) => p.id === current) ? current : (value.presets[0] && value.presets[0].id) || "");
+					setActive((current) => current && value.presets.some((p) => p.id === current) ? current : ((value.presets.find((p) => p.isDefault) || value.presets[0] || {}).id || ""));
 				}).catch((e) => {
 					// The Host swaps the preset registry instance when its node
 					// reloads; retrying outlasts that window instead of leaving
@@ -818,6 +836,39 @@ window.__ModuleLoader__.load({
 				}).finally(() => setBusy(false));
 			}, []);
 			react.useEffect(() => { load(); }, [load]);
+			const catalogInFlight = react.useRef(false);
+			const catalogPresetIds = react.useRef([]);
+			catalogPresetIds.current = (snapshot && snapshot.presets || []).map((preset) => preset.id);
+			const refreshCatalogRef = react.useRef(null);
+			const [catalogRefreshing, setCatalogRefreshing] = react.useState(false);
+			const [catalogError, setCatalogError] = react.useState("");
+			const catalogPaused = !draft || busy || autoGrouping || !!(modal || aiConfirm || autoPreview || copyDialog || createPreset || deletePreset);
+			const catalogBlocked = react.useRef(catalogPaused);
+			catalogBlocked.current = catalogPaused;
+			react.useEffect(() => {
+				if (catalogPaused) { refreshCatalogRef.current = null; return undefined; }
+				let live = true;
+				const refresh = (manual) => {
+					if (catalogInFlight.current) return;
+					catalogInFlight.current = true;
+					setCatalogRefreshing(true);
+					if (manual) setCatalogError("");
+					api("/snapshot").then((value) => {
+						if (!value || !Array.isArray(value.presets)) throw new Error("服务器返回的工具目录不完整");
+						if (!live || catalogBlocked.current) return;
+						setSnapshot((current) => mergeLiveCatalog(current, value));
+						setDraft((current) => mergeLiveCatalog(current, value));
+						const returnedIds = new Set(value.presets.filter(Boolean).map((preset) => preset.id));
+						if (catalogPresetIds.current.some((id) => !returnedIds.has(id)) || value.presets.some((p) => p && (p.broken || !Array.isArray(p.tools) || !p.tools.every((tool) => tool && typeof tool.name === "string")))) {
+							setCatalogError("部分预设未返回或目录读取失败，已保留原有目录，可能不是最新状态。");
+						} else setCatalogError("");
+					}).catch((e) => { if (live) setCatalogError("刷新工具目录失败，当前显示上次结果：" + String(e.message || e)); })
+						.finally(() => { catalogInFlight.current = false; setCatalogRefreshing(false); });
+				};
+				refreshCatalogRef.current = refresh;
+				const timer = setInterval(() => refresh(false), 9000);
+				return () => { live = false; refreshCatalogRef.current = null; clearInterval(timer); };
+			}, [catalogPaused]);
 			// The picker is the only consumer of the model catalog, so a failure
 			// here leaves "跟随默认模型" usable instead of blocking the whole page.
 			react.useEffect(() => {
@@ -1009,6 +1060,7 @@ window.__ModuleLoader__.load({
 			}
 
 			function openCreate() {
+				catalogBlocked.current = true;
 				setModal({
 					mode: "create",
 					key: newKey(),
@@ -1106,6 +1158,7 @@ window.__ModuleLoader__.load({
 					return;
 				}
 				const members = matchingTools(preset.tools, group.patterns || []).map((tool) => tool.name);
+				catalogBlocked.current = true;
 				setModal({
 					mode: "edit",
 					key: group._key,
@@ -1577,8 +1630,8 @@ window.__ModuleLoader__.load({
 
 			function renderGroup(group) {
 				const key = group._key;
-				const open = !!expanded[key];
 				const members = matchingTools(preset.tools, group.patterns);
+				const open = groupOpenForQuery(expanded, key, members, needle);
 				const unavailablePatterns = (group.patterns || []).filter((pattern) => matchingTools(preset.tools, [pattern]).length === 0);
 				const estimate = groupTokens.get(key) || null;
 				const title = (group.name || "").trim() || "未命名分组";
@@ -2178,7 +2231,8 @@ window.__ModuleLoader__.load({
 				h("div", { className: "tm_head" },
 					h("div", null, h("h2", null, "Agent 工具管理"), h("div", { className: "tm_muted" }, "按每个 Agent 预设开关工具。点「手动分组」把工具整理成常驻、按需或关闭组：常驻组直接可用，按需组平时模型看不到、需要时先查目录再打开，关闭组整组不声明。")),
 					h("div", { className: "tm_row" },
-						h("button", { className: "tm_btn", onClick: reload, disabled: busy || autoGrouping }, "刷新"),
+						h("button", { className: "tm_btn", onClick: () => refreshCatalogRef.current && refreshCatalogRef.current(true), disabled: catalogPaused || catalogRefreshing }, catalogRefreshing ? "刷新目录中…" : "刷新工具目录"),
+						h("button", { className: "tm_btn", onClick: reload, disabled: busy || autoGrouping || catalogRefreshing }, "刷新配置"),
 						h("button", {
 							className: "tm_btn primary",
 							onClick: save,
@@ -2188,6 +2242,7 @@ window.__ModuleLoader__.load({
 					),
 				),
 				dirty ? h("div", { className: "tm_notice", role: "status" }, "有未保存的修改。请点击保存；刷新或离开页面前系统会提醒你。") : null,
+				catalogError ? h("div", { className: "tm_error", role: "alert" }, catalogError) : null,
 				!draft.writable ? h("div", { className: "tm_notice" }, "当前配置文件不可写，不能保存。") : null,
 				error ? h("div", { className: "tm_error" },
 					errorPreset && errorPreset !== preset.id
@@ -2286,6 +2341,11 @@ window.__ModuleLoader__.load({
 							h("div", { className: "tm_stat", key: label }, h("div", { className: "tm_stat_value" }, value), h("div", { className: "tm_stat_label" }, label), h("div", { className: "tm_stat_extra", title }, extra)),
 						),
 					),
+					Number.isSafeInteger(preset.liveSessionCount) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } },
+						preset.liveSessionCount > 0
+							? "当前预设已采集 " + preset.liveSessionCount + " 个活跃会话；会话工具只表示至少一个会话中存在。"
+							: "当前预设没有已采集的活跃会话，仅能列出预设作用域的工具。请确认会话使用此预设并保持活跃，然后刷新工具目录。",
+					) : null,
 					h("div", { className: "tm_row", style: { padding: "10px 14px" } },
 						h("input", { className: "tm_input", value: query, placeholder: "搜索工具名、描述或组名", onChange: (e) => setQuery(e.target.value) }),
 						h("div", { className: "tm_filters" },
@@ -2298,6 +2358,12 @@ window.__ModuleLoader__.load({
 						"策略里有已不存在的关闭项：", h("span", { className: "tm_code" }, orphans.join(", ")), " ",
 						h("button", { className: "tm_btn", onClick: () => mutatePreset((target) => { target.policy.disabled = (target.policy.disabled || []).filter((name) => !orphans.includes(name)); }) }, "清除"),
 					) : null,
+					filter === "all" && !needle && listedGroups.some((group) => !expanded[group._key])
+						? h("div", { className: "tm_row tm_muted", style: { padding: "0 14px 10px" } },
+							"共 " + stats.totalTools + " 个工具；部分工具在折叠的组内，点击组名展开。",
+							h("button", { className: "tm_btn", onClick: () => setExpanded((current) => {
+								const next = { ...current }; for (const group of listedGroups) next[group._key] = true; return next;
+							}) }, "全部展开")) : null,
 					listedGroups.map(renderGroup),
 					visibleTools.length ? h("div", { className: "tm_tools" }, visibleTools.map(renderTool)) : null,
 					empty ? h("div", { className: "tm_muted", style: { padding: "14px" } },

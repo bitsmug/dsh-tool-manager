@@ -106,6 +106,8 @@ export declare class ToolPolicyRuntime {
     private observe;
     observeSchemas(presetId: string, schemasToAdd: readonly ToolSchemaLike[]): void;
     observedSchemasFor(presetId: string): ToolSchemaLike[];
+    /** Number of tracked live Sessions contributing to one Preset's catalog. */
+    liveSessionCountFor(presetId: string): number;
     /** Current, unmasked baselines of real live Sessions, never historical probes. */
     liveSessionSchemasFor(presetId: string): ToolSchemaLike[];
     private installLocalPolicy;

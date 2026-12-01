@@ -3,7 +3,7 @@ import { policyFor, policyOrphans, resolveActiveGroups, resolveGroups } from "./
 import { estimateGroupTokens, estimateToolTokens, presetTokenStats } from "./stats.js";
 import { measurePresetTokens } from "./transport.js";
 import { DISCOVERY_TOOL_NAME, MCP_FIND_TOOL_NAME, PTC_TRANSPORT_NAME, } from "./types.js";
-export async function buildSnapshot(presets, tools, settings, revision, configPath, observedSchemas) {
+export async function buildSnapshot(presets, tools, settings, revision, configPath, observedSchemas, liveSessionCount) {
     const compositions = await presets.compositionInventory();
     const views = [];
     for (const composition of compositions) {
@@ -56,6 +56,7 @@ export async function buildSnapshot(presets, tools, settings, revision, configPa
             ...(composition.name ? { name: composition.name } : {}),
             isDefault: composition.isDefault,
             ...(broken ? { broken } : {}),
+            ...(liveSessionCount ? { liveSessionCount: liveSessionCount(composition.id) } : {}),
             tools: toolViews,
             policy,
             groups: groupViews,

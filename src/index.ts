@@ -463,6 +463,7 @@ export function apply(ctx: unknown): void {
         config.revision,
         config.path,
         catalog.schemasFor,
+        (presetId) => runtime.liveSessionCountFor(presetId),
       );
       const owned = new Set((await ownedPresets()).map((item) => item.id));
       for (const preset of snapshot.presets) preset.managedByToolManager = owned.has(preset.id);

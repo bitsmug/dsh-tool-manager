@@ -156,6 +156,8 @@ export interface PresetCatalogView {
     isDefault: boolean;
     managedByToolManager?: boolean;
     broken?: string;
+    /** Live Sessions the runtime can associate with this preset (excluding the internal probe). */
+    liveSessionCount?: number;
     tools: ToolSchemaView[];
     policy: PresetToolPolicy;
     groups: ResolvedGroupView[];

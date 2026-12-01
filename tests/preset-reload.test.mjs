@@ -62,7 +62,7 @@ function preset(id, isDefault = false) {
 }
 
 /** A Host whose services can be replaced, like DSH does on reload. */
-function host(initial) {
+function host(initial, agents = []) {
   const routes = new Map();
   const listeners = new Map();
   const warnings = [];
@@ -76,7 +76,7 @@ function host(initial) {
     get(name) {
       if (name === "agentPresets") return current;
       if (name === "tools") return tools;
-      if (name === "agents") return { list: () => [] };
+      if (name === "agents") return { list: () => agents };
       if (name === "logger") return { warn: (message) => warnings.push(message) };
       return undefined;
     },
@@ -137,6 +137,27 @@ function snapshotOf(h) {
 }
 
 describe("agent preset registry reload", () => {
+  it("keeps real-session scoped tools in the HTTP snapshot after registry replacement", async () => {
+    const first = registry([preset("standard", true)]);
+    first.state.composed = "standard";
+    first.state.declared = "standard";
+    const scopedTools = { schemas: () => [schema("session_a"), schema("session_b")], restrict: () => () => {} };
+    const agent = { id: "live-session", ctx: { get: key => key === "tools" ? scopedTools : undefined, on: () => () => {} } };
+    const h = host(first, [agent]);
+    apply(h.context);
+    const before = await snapshotOf(h);
+    assert.deepEqual(before.body.presets[0].tools.map(item => item.name), ["session_a", "session_b"]);
+    assert.equal(before.body.presets[0].liveSessionCount, 1);
+    const replacement = registry([preset("standard", true)]);
+    replacement.state.declared = "standard";
+    first.retire();
+    h.publish(replacement);
+    const after = await snapshotOf(h);
+    assert.equal(after.status, 200);
+    assert.equal(after.body.presets[0].liveSessionCount, 1);
+    assert.deepEqual(after.body.presets[0].tools.map(item => item.name), ["session_a", "session_b"]);
+    assert.ok(after.body.presets[0].tools.every(item => item.source === "session"));
+  });
   it("answers from the instance DSH publishes in place of a retired one", async () => {
     const first = registry([preset("standard", true)]);
     const h = host(first);

@@ -347,7 +347,7 @@ export function apply(ctx) {
             const live = services();
             if (!live)
                 throw new Error(SERVICE_RELOADING);
-            const snapshot = await buildSnapshot(live.presets, live.tools, config.get(), config.revision, config.path, catalog.schemasFor);
+            const snapshot = await buildSnapshot(live.presets, live.tools, config.get(), config.revision, config.path, catalog.schemasFor, (presetId) => runtime.liveSessionCountFor(presetId));
             const owned = new Set((await ownedPresets()).map((item) => item.id));
             for (const preset of snapshot.presets)
                 preset.managedByToolManager = owned.has(preset.id);

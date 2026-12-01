@@ -247,6 +247,8 @@ describe("a Session whose registry was replaced", () => {
     live.presetForSession = () => "standard";
     current = live;
     assert.equal(live.composedPreset(agent.ctx), undefined);
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["read", "subagent"],
+      "a live session keeps contributing tools when the registry loses its binding");
 
     const waterfall = listeners.get("agent/pre-step")[0];
     const decision = await waterfall({ agent }, () => ({ kind: "enter", messages: [] }));
@@ -254,6 +256,31 @@ describe("a Session whose registry was replaced", () => {
     assert.deepEqual(decision.messages, [], "a repaired Session is not told to restart anything");
     assert.deepEqual(runtime.observedSchemasFor("standard").map((item) => item.name), ["read", "subagent"]);
     await runtime.dispose();
+  });
+
+  it("lists existing session tools after both registry and plugin restart", async () => {
+    delete globalThis[Symbol.for("dsh-tool-manager.preset-registry-history")];
+    const retired = makeRegistry();
+    const standard = await retired.register("standard");
+    const agent = makeAgent("session-catalog-restart", []);
+    retired.bind(agent.ctx, standard);
+    const scopedTools = { schemas: () => [{ name: "agent_local" }], register: () => () => {}, restrict: () => () => {} };
+    agent.ctx.get = name => name === "tools" ? scopedTools : undefined;
+    agent.session = { seq: 0, eventAt: () => undefined, surface: { nodes: [] } };
+    const host = { get: name => name === "agents" ? { list: () => [agent] } : name === "tools" ? scopedTools : undefined, on: () => () => {} };
+    let current = retired;
+    const before = new ToolPolicyRuntime(host, () => current, { presets: {} });
+    before.start();
+    assert.deepEqual(before.liveSessionSchemasFor("standard").map(item => item.name), ["agent_local"]);
+    await before.dispose();
+    const live = makeRegistry();
+    await live.register("standard");
+    current = live;
+    const after = new ToolPolicyRuntime(host, () => current, { presets: {} });
+    after.start();
+    assert.equal(live.composedPreset(agent.ctx), undefined);
+    assert.deepEqual(after.liveSessionSchemasFor("standard").map(item => item.name), ["agent_local"]);
+    await after.dispose();
   });
 
   it("re-attaches even when the replacement cannot yet name the Session's preset", async () => {
@@ -291,6 +318,8 @@ describe("a Session whose registry was replaced", () => {
     await live.register("standard");
     live.presetForSession = () => undefined;
     current = live;
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard").map(item => item.name), ["read"],
+      "the catalog also falls back to the last known live binding");
 
     const waterfall = listeners.get("agent/pre-step")[0];
     await waterfall({ agent }, () => ({ kind: "enter", messages: [] }));

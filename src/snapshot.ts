@@ -20,6 +20,7 @@ export async function buildSnapshot(
   revision: number,
   configPath: string,
   observedSchemas?: (presetId: string) => readonly ToolSchemaView[],
+  liveSessionCount?: (presetId: string) => number,
 ): Promise<ToolManagerSnapshot> {
   const compositions = await presets.compositionInventory();
   const views: PresetCatalogView[] = [];
@@ -77,6 +78,7 @@ export async function buildSnapshot(
       ...(composition.name ? { name: composition.name } : {}),
       isDefault: composition.isDefault,
       ...(broken ? { broken } : {}),
+      ...(liveSessionCount ? { liveSessionCount: liveSessionCount(composition.id) } : {}),
       tools: toolViews,
       policy,
       groups: groupViews,
