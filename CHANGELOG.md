@@ -7,7 +7,7 @@
 
 ### Fixed
 
-- GitHub 安装时直接提供已构建的 Host 和 Client 产物，不再需要手动构建打包或批准安装脚本。
+- GitHub 安装时通过 prepare 自动构建 Host 和 Client 产物，无需手动打包；安装器可能要求批准构建脚本。
 
 ## [1.7.0]
 

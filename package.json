@@ -27,6 +27,7 @@
   },
   "scripts": {
     "build": "tsc && node scripts/copy-client.mjs",
+    "prepare": "npm run build",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:watch": "node --test --watch tests/*.test.mjs",
     "prepublishOnly": "npm run build && npm test"
