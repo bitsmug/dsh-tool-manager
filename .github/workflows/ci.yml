@@ -18,14 +18,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - name: Install from a clean Git checkout with build approval
+      - name: Pack and install the release bundle without build approval
         run: |
           npm install --global pnpm@11
+          npm pack --pack-destination "$RUNNER_TEMP"
+          version="$(node -p "require('./package.json').version")"
           consumer="$(mktemp -d)"
-          printf '{"name":"git-install-test","private":true,"version":"1.0.0"}\n' > "$consumer/package.json"
-          revision="$(git rev-parse HEAD)"
-          printf "allowBuilds:\n  'dsh-tool-manager@git+file://%s#%s': true\n" "$GITHUB_WORKSPACE" "$revision" > "$consumer/pnpm-workspace.yaml"
-          pnpm --dir "$consumer" add "git+file://$GITHUB_WORKSPACE"
+          printf '{"name":"bundle-install-test","private":true,"version":"1.0.0"}\n' > "$consumer/package.json"
+          pnpm --dir "$consumer" add "$RUNNER_TEMP/dsh-tool-manager-$version.tgz"
           test -f "$consumer/node_modules/dsh-tool-manager/dist/client.js"
           test -f "$consumer/node_modules/dsh-tool-manager/cordis.patch.yml"
           node --input-type=module -e 'await import(process.argv[1])' "$consumer/node_modules/dsh-tool-manager/dist/index.js"

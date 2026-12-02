@@ -98,8 +98,8 @@ git push origin main --tags
 
 推送 tag 后，GitHub Actions 自动触发 `.github/workflows/release.yml`，依赖链是 `verify → release → publish-npm`：
 
-1. **`verify`** — 在**该 tag 指向的提交上**自己跑 `npm ci` / `npm run build` / `npm test`，并校验 tag 与 `package.json` 的 `version` 一致。不一致就在这里失败，此时**还没有**创建任何 Release 或 npm 版本，删掉 tag 重打即可，无副作用。
-2. **`release`** — 从 CHANGELOG 抽取该版本段落，创建 GitHub Release。抽不到该版本段落会失败。
+1. **`verify`** — 在**该 tag 指向的提交上**运行 `npm ci` / `npm run build` / `npm test`，校验 tag 与 `package.json` 版本一致，并打包上传构建产物。不一致时不会创建 Release。
+2. **`release`** — 从 CHANGELOG 抽取该版本段落，创建 GitHub Release，并附加 verify job 构建的 `dsh-tool-manager.tgz`，供 DSH 直接安装。抽不到该版本段落或缺少安装包会失败。
 3. **`publish-npm`** — `npm ci` → `npm publish`（`prepublishOnly` 已内置 build + test 双保险，工作流不再重复 build）。
 
 > **为什么不再轮询 CI**：早期版本用 `gh api` 轮询该提交的 CI 结论。但 `ci.yml` 只在 `push: branches: [main]` 触发，单独推 tag 时根本没有 CI 可等（必然超时），所以现在 `verify` 在 tag 提交上原地验证，没有需要等待的对象。

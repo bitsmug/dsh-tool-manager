@@ -7,7 +7,7 @@
 
 ### Fixed
 
-- GitHub 安装时通过 prepare 自动构建 Host 和 Client 产物，无需手动打包；安装器可能要求批准构建脚本。
+- GitHub Actions 构建并发布可直接安装的 Release 压缩包，安装时无需执行构建脚本。
 
 ## [1.7.0]
 

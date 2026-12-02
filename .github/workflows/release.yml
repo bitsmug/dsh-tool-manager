@@ -57,6 +57,16 @@ jobs:
             exit 1
           fi
           echo "tag $GITHUB_REF_NAME matches package.json ✓"
+      - name: Pack tested bundle
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          version="$(node -p "require('./package.json').version")"
+          cp "$RUNNER_TEMP/dsh-tool-manager-$version.tgz" "$RUNNER_TEMP/dsh-tool-manager.tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/dsh-tool-manager.tgz
+          if-no-files-found: error
 
   # GitHub Release notes come from CHANGELOG.md. `query` fails the job when
   # the version section is missing, which is the intended outcome: a release
@@ -73,10 +83,16 @@ jobs:
         with:
           command: query
           version: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/release-bundle
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           body: ${{ steps.changelog.outputs.release-notes }}
+          files: ${{ runner.temp }}/release-bundle/dsh-tool-manager.tgz
+          fail_on_unmatched_files: true
           draft: false
 
   # `needs: release` — not `verify`. A Release that fails (missing CHANGELOG

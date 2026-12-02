@@ -129,7 +129,13 @@
 
 ### 安装本分支（GitHub）
 
-在 **设置 → 插件 → 添加插件** 中输入 `github:yinghuo302/dsh-tool-manager`，或指定带提交哈希的 GitHub 地址。Git 安装时包管理器会通过 `prepare` 安装构建依赖并编译 Host 和 Client，不需要手动克隆或打包。需要能访问 GitHub 和 npm registry；私有仓库需要 Git 凭据。部分 pnpm / DSH 版本默认禁止 Git 包执行构建脚本：请核实脚本内容，仅在信任该来源时按安装器提示批准构建。pnpm 12 对 Git 包可能要求授权包含解析后提交哈希的完整依赖标识，仅批准包名可能不够；DSH 安装器是否支持该授权取决于版本。未获批准时安装会失败，禁用脚本也不会生成必需的 `dist/`。安装后按提示重启 DSH 并刷新页面。
+在 **设置 → 插件 → 添加插件** 中输入本分支最新 GitHub Release 的预构建安装包地址：
+
+```text
+https://github.com/yinghuo302/dsh-tool-manager/releases/latest/download/dsh-tool-manager.tgz
+```
+
+GitHub Actions 在推送匹配版本的 tag 后构建、测试并将该文件附加到 Release；需要先发布含此安装包的版本，上述地址才可使用。也可从对应版本的 Release 复制 `dsh-tool-manager.tgz` 地址固定版本。安装不需本地编译或批准构建脚本，但仍需访问 GitHub 和 npm registry。不要使用 `github:yinghuo302/dsh-tool-manager` 直接安装源码：源码仓库不含 `dist/`，无法作为可运行包安装。安装后按提示重启 DSH 并刷新页面。
 
 ### 方式一：设置页内直接安装（上游版本）
 
