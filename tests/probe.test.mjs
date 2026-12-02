@@ -4,6 +4,7 @@ import {
   PresetSchemaProbe,
   TOOL_MANAGER_PROBE_SESSION_ID,
 } from "../dist/index.js";
+import { TOOL_MANAGER_ROOT_PROBE_SESSION_ID } from "../dist/types.js";
 
 function schema(name) {
   return { name, description: name, parameters: {} };
@@ -20,8 +21,9 @@ function harness(options = {}) {
   let currentPreset;
   let active = 0;
   let maxActive = 0;
+  const sessionId = options.root ? TOOL_MANAGER_ROOT_PROBE_SESSION_ID : TOOL_MANAGER_PROBE_SESSION_ID;
   const agent = {
-    id: TOOL_MANAGER_PROBE_SESSION_ID,
+    id: sessionId,
     ctx: {
       get(name) {
         if (name !== "tools") return undefined;
@@ -75,8 +77,8 @@ function harness(options = {}) {
   };
   const persistence = {
     async stat(id) {
-      assert.equal(id, TOOL_MANAGER_PROBE_SESSION_ID);
-      return options.persisted ? { header: { id } } : undefined;
+      assert.equal(id, sessionId);
+      return options.persisted ? { header: options.existingHeader ?? { id } } : undefined;
     },
   };
   const context = {
@@ -88,7 +90,7 @@ function harness(options = {}) {
     on() {},
   };
   return {
-    probe: new PresetSchemaProbe(context, presets),
+    probe: new PresetSchemaProbe(context, presets, options.root ? { sessionId, root: true } : {}),
     calls,
     get maxActive() {
       return maxActive;
@@ -116,6 +118,27 @@ describe("single persistent Preset schema probe", () => {
 
     await h.probe.dispose();
     assert.equal(h.calls.dispose, 1);
+  });
+
+  it("uses a distinct fixed root Session without subagent metadata", async () => {
+    const h = harness({ root: true });
+    assert.deepEqual((await h.probe.inspectCatalog("minimal")).map(item => item.name), ["tool-minimal"]);
+    assert.equal(h.calls.create[0].sessionId, TOOL_MANAGER_ROOT_PROBE_SESSION_ID);
+    assert.deepEqual(h.calls.create[0].meta, { agentPreset: "minimal" });
+    assert.equal(h.calls.create[0].parentAgent, undefined);
+    await h.probe.dispose();
+  });
+
+  it("resumes only a root probe with expected immutable metadata", async () => {
+    const good = harness({ root: true, persisted: true });
+    await good.probe.inspectCatalog("minimal");
+    assert.equal(good.calls.resume[0].resumeSessionId, TOOL_MANAGER_ROOT_PROBE_SESSION_ID);
+    await good.probe.dispose();
+    const collision = harness({ root: true, persisted: true, existingHeader: { id: TOOL_MANAGER_ROOT_PROBE_SESSION_ID, cwd: '/a/user/workspace' } });
+    await assert.rejects(() => collision.probe.inspectCatalog("minimal"), /unexpected metadata/);
+    assert.equal(collision.calls.resume.length, 0);
+    assert.equal(collision.calls.create.length, 0);
+    await collision.probe.dispose();
   });
 
   it("resumes the same fixed Session after restart instead of creating another", async () => {
@@ -220,6 +243,7 @@ describe("single persistent Preset schema probe", () => {
     const probe = new PresetSchemaProbe(context, presets);
 
     assert.deepEqual(await probe.inspect("standard"), []);
+    assert.equal(await probe.inspectCatalog("standard"), undefined, "catalog can distinguish unavailable from a successful empty scope");
     assert.equal(calls.create, 0);
     await probe.dispose();
   });

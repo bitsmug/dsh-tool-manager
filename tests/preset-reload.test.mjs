@@ -221,9 +221,9 @@ describe("agent preset registry reload", () => {
 
     const waited = reads;
     await snapshotOf(h);
-    // The session-only catalog does not poll the roster; only the snapshot
-    // needs one read, and a settled instance performs no waiting loop.
-    assert.equal(reads - waited, 1, "a settled instance answers without waiting again");
+    // One inventory read for cold-probe selection and one for snapshot output;
+    // a settled empty instance does not enter the retry polling loop again.
+    assert.equal(reads - waited, 2, "a settled instance answers without waiting again");
   });
 
   it("composes the session default once per registry instance", async () => {

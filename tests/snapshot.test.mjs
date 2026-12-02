@@ -35,6 +35,20 @@ describe("snapshot schema merging", () => {
     assert.equal(schedule.source, "session");
   });
 
+  it("labels probe-only tools without replacing live or preset definitions", async () => {
+    const presets = { compositionInventory: async () => [{ id: "standard", isDefault: true }], acquireScope: async () => ({ key: "scope", async [Symbol.asyncDispose]() {} }) };
+    const tools = { schemas: () => [schema("read", "preset")] };
+    const snapshot = await buildSnapshot(presets, tools, { presets: {} }, 0, "config", () => [schema("session", "live")], () => 0,
+      () => [schema("read", "probe-shadow"), schema("session", "probe-shadow"), schema("team", "probe")], () => "ok");
+    const items = new Map(snapshot.presets[0].tools.map(item => [item.name, item]));
+    assert.equal(items.get("read").description, "preset");
+    assert.equal(items.get("read").source, "preset");
+    assert.equal(items.get("session").description, "live");
+    assert.equal(items.get("session").source, "session");
+    assert.equal(items.get("team").source, "probe");
+    assert.equal(snapshot.presets[0].catalogProbeStatus, "ok");
+  });
+
   it("reads standing schemas through acquireScope and always releases the lease", async () => {
     const released = [];
     const presets = {

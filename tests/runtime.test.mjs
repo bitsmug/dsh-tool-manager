@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ToolPolicyRuntime } from "../dist/runtime.js";
 import { PromptToolAffinity, resetPromptAffinity } from "../dist/prompt-affinity.js";
-import { TOOL_MANAGER_PROBE_SESSION_ID } from "../dist/types.js";
+import { TOOL_MANAGER_PROBE_SESSION_ID, TOOL_MANAGER_ROOT_PROBE_SESSION_ID } from "../dist/types.js";
 
 function resumedSession() {
   const events = [
@@ -60,6 +60,18 @@ describe("ToolPolicyRuntime restart recovery", () => {
     assert.deepEqual(runtime.liveSessionSchemasFor("ptc").map(item => item.name), ["different_tool"]);
     await runtime.dispose();
   });
+  it("does not apply user policy or count either internal probe", async () => {
+    let touched = 0;
+    const probes = [TOOL_MANAGER_PROBE_SESSION_ID, TOOL_MANAGER_ROOT_PROBE_SESSION_ID].map(id => ({ id, ctx: { get() { touched++; throw Error("internal probe must not be inspected by policy runtime"); }, on() { touched++; } } }));
+    const host = { get: key => key === "agents" ? { list: () => probes } : key === "tools" ? { schemas: () => [], register: () => () => {} } : undefined, on: () => () => {} };
+    const runtime = new ToolPolicyRuntime(host, { composedPreset: () => "standard" }, { presets: { standard: { disabled: ["team_tool"], groups: [] } } });
+    runtime.start();
+    assert.equal(runtime.liveSessionCountFor("standard"), 0);
+    assert.deepEqual(runtime.liveSessionSchemasFor("standard"), []);
+    assert.equal(touched, 0);
+    await runtime.dispose();
+  });
+
   it("records tools that only exist in a live Agent scope", async () => {
     const scopedSchemas = ["read", "subagent"].map((name) => ({ name, description: name, parameters: {} }));
     const standingSchemas = [{ name: "read", description: "read", parameters: {} }];

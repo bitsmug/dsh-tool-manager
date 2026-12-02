@@ -85,6 +85,8 @@ export interface CompositionWatchOptions {
   info?: (message: string) => void;
   /** Agent excluded from watching — the plugin's own probe Session. */
   excludeAgentId?: string;
+  /** Additional internal probes that must never be re-calibrated as Sessions. */
+  excludeAgentIds?: readonly string[];
   /** Quiet period after `tools/change`, so reconcilers can settle first. */
   debounceMs?: number;
   /** Lets one composition's registrations settle before the next leg. */
@@ -196,7 +198,7 @@ export class CompositionWatch {
     if (presets === undefined) return;
     for (const agent of this.options.agents()) {
       const agentId = agent.id;
-      if (agentId === undefined || agentId === this.options.excludeAgentId) continue;
+      if (agentId === undefined || agentId === this.options.excludeAgentId || this.options.excludeAgentIds?.includes(agentId)) continue;
       if (this.busy.has(agentId)) continue;
       const names = toolNames(tools, agent);
       if (names === undefined) continue;

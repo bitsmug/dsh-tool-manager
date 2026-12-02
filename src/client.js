@@ -81,11 +81,14 @@ window.__ModuleLoader__.load({
 			return { ...current, presets: current.presets.map((preset) => {
 				const next = byId.get(preset.id);
 				if (!next || next.broken || !Array.isArray(next.tools) || !next.tools.every((tool) => tool && typeof tool.name === "string")) return preset;
-				return { ...preset, tools: next.tools,
+				const merged = { ...preset, tools: next.tools,
 					...(Number.isSafeInteger(next.liveSessionCount) && next.liveSessionCount >= 0 ? { liveSessionCount: next.liveSessionCount } : {}),
+					...(["ok", "unavailable", "failed"].includes(next.catalogProbeStatus) ? { catalogProbeStatus: next.catalogProbeStatus } : {}),
 					...(next.transport === "native" || next.transport === "ptc" ? { transport: next.transport } : {}),
 					...(typeof next.constantTokens === "number" && Number.isFinite(next.constantTokens) ? { constantTokens: next.constantTokens } : {}),
 				};
+				if (next.liveSessionCount > 0 && !next.catalogProbeStatus) delete merged.catalogProbeStatus;
+				return merged;
 			}) };
 		}
 		function groupOpenForQuery(expanded, key, members, needle) {
@@ -407,7 +410,16 @@ window.__ModuleLoader__.load({
 			return (group.patterns || []).some((name) => name.includes("*") || !eligible.has(name))
 				|| (group.disabled || []).some((name) => !eligible.has(name) || !(group.patterns || []).includes(name));
 		}
+		function catalogProbeNotice(preset) {
+			const messages = {
+				ok: "冷预设内部探测已完成；探测结果取决于内部会话的环境，不保证实际会话可用。",
+				unavailable: "冷预设内部探测不可用；目录可能不完整。",
+				failed: "冷预设内部探测失败；目录可能不完整。",
+			};
+			return Object.prototype.hasOwnProperty.call(messages, preset.catalogProbeStatus) ? messages[preset.catalogProbeStatus] : null;
+		}
 		function toolSourceBadge(tool) {
+			if (tool.source === "probe") return h("span", { className: "tm_badge cold", title: "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。" }, "探测工具");
 			return tool.source === "session"
 				? h("span", { className: "tm_badge ptc", title: "会话额外工具：仅表示至少一个当前活跃会话中存在，不保证所选工作区或其他会话可用。" }, "会话工具")
 				: h("span", { className: "tm_badge native", title: "预设工具" }, "预设工具");
@@ -2344,8 +2356,9 @@ window.__ModuleLoader__.load({
 					Number.isSafeInteger(preset.liveSessionCount) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } },
 						preset.liveSessionCount > 0
 							? "当前预设已采集 " + preset.liveSessionCount + " 个活跃会话；会话工具只表示至少一个会话中存在。"
-							: "当前预设没有已采集的活跃会话，仅能列出预设作用域的工具。请确认会话使用此预设并保持活跃，然后刷新工具目录。",
+							: "当前预设没有已采集的活跃会话；目录可能包含预设作用域或内部探测到的工具。请确认会话使用此预设并保持活跃，然后刷新工具目录。",
 					) : null,
+					catalogProbeNotice(preset) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, catalogProbeNotice(preset)) : null,
 					h("div", { className: "tm_row", style: { padding: "10px 14px" } },
 						h("input", { className: "tm_input", value: query, placeholder: "搜索工具名、描述或组名", onChange: (e) => setQuery(e.target.value) }),
 						h("div", { className: "tm_filters" },

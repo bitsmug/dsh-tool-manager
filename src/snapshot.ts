@@ -21,6 +21,8 @@ export async function buildSnapshot(
   configPath: string,
   observedSchemas?: (presetId: string) => readonly ToolSchemaView[],
   liveSessionCount?: (presetId: string) => number,
+  probeSchemas?: (presetId: string) => readonly ToolSchemaView[],
+  probeStatus?: (presetId: string) => "ok" | "unavailable" | "failed" | undefined,
 ): Promise<ToolManagerSnapshot> {
   const compositions = await presets.compositionInventory();
   const views: PresetCatalogView[] = [];
@@ -37,16 +39,17 @@ export async function buildSnapshot(
         }));
         model = read.model;
         const observed = observedSchemas?.(composition.id) ?? [];
+        const probed = probeSchemas?.(composition.id) ?? [];
         const standingNames = new Set(read.schemas.map((schema) => schema.name));
-        // A live Session may shadow a same-named preset tool. The base catalog
-        // must keep the preset definition; Session-only names remain explicit.
-        schemas = mergeSchemas(read.schemas, observed.filter((schema) => !standingNames.has(schema.name)))
+        const sessionNames = new Set(observed.map((schema) => schema.name));
+        const extras = mergeSchemas(probed, observed).filter((schema) => !standingNames.has(schema.name));
+        schemas = mergeSchemas(read.schemas, extras)
           .filter((schema) => (
             schema.name !== DISCOVERY_TOOL_NAME
             && schema.name !== PTC_TRANSPORT_NAME
             && schema.name !== MCP_FIND_TOOL_NAME
           ))
-          .map((schema) => ({ ...projectSchema(schema), source: standingNames.has(schema.name) ? "preset" : "session" }));
+          .map((schema) => ({ ...projectSchema(schema), source: standingNames.has(schema.name) ? "preset" : sessionNames.has(schema.name) ? "session" : "probe" }));
       } catch (error) {
         broken = error instanceof Error ? error.message : String(error);
       }
@@ -79,6 +82,7 @@ export async function buildSnapshot(
       isDefault: composition.isDefault,
       ...(broken ? { broken } : {}),
       ...(liveSessionCount ? { liveSessionCount: liveSessionCount(composition.id) } : {}),
+      ...(probeStatus?.(composition.id) ? { catalogProbeStatus: probeStatus(composition.id) } : {}),
       tools: toolViews,
       policy,
       groups: groupViews,

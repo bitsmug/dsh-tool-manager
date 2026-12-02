@@ -42,7 +42,7 @@ import {
   DISCOVERY_TOOL_NAME,
   MCP_FIND_TOOL_NAME,
   PTC_TRANSPORT_NAME,
-  TOOL_MANAGER_PROBE_SESSION_ID,
+  isToolManagerProbeSession,
   type PresetToolPolicy,
   type ToolListResult,
   type ToolManagerSettings,
@@ -176,7 +176,7 @@ export class ToolPolicyRuntime {
 
   private async prepareWorkspace(agent: AgentLike): Promise<void> {
     const provider = this.workspacePolicies;
-    if (!provider || agent.id === TOOL_MANAGER_PROBE_SESSION_ID) return;
+    if (!provider || isToolManagerProbeSession(agent.id)) return;
     let pending = this.workspaceInitializations.get(agent);
     if (pending) {
       // A registry attach can happen while an earlier agent-created lookup is
@@ -273,6 +273,9 @@ export class ToolPolicyRuntime {
   }
 
   private install(agent: AgentLike): void {
+    // The internal probes are measurement instruments, not user Sessions.
+    // Installing local restrictions on them hides the very tools being catalogued.
+    if (isToolManagerProbeSession(agent.id)) return;
     if (this.states.has(agent)) return;
     if (!agent.ctx.get("tools")) return;
 
@@ -398,7 +401,7 @@ export class ToolPolicyRuntime {
 
   private observe(state: AgentState): void {
     const presetId = this.presetId(state.agent);
-    if (!presetId || state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID) return;
+    if (!presetId || isToolManagerProbeSession(state.agent.id)) return;
     this.observeSchemas(presetId, state.baselineSchemas);
   }
 
@@ -419,7 +422,7 @@ export class ToolPolicyRuntime {
   liveSessionCountFor(presetId: string): number {
     let count = 0;
     for (const state of this.states.values()) {
-      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID) continue;
+      if (isToolManagerProbeSession(state.agent.id)) continue;
       if ((this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent)) === presetId) count++;
     }
     return count;
@@ -432,7 +435,7 @@ export class ToolPolicyRuntime {
       // The current registry can lose a live Agent's composition binding after
       // a reload. Use the same session/last-binding fallback as policy, so the
       // settings catalog does not drop a session that is still running it.
-      if (state.agent.id === TOOL_MANAGER_PROBE_SESSION_ID) continue;
+      if (isToolManagerProbeSession(state.agent.id)) continue;
       const actualPreset = this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent);
       if (actualPreset !== presetId) continue;
       for (const schema of state.baselineSchemas) {

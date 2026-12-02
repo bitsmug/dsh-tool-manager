@@ -2,8 +2,13 @@ export const DISCOVERY_TOOL_NAME = "tool_list";
 export const PTC_TRANSPORT_NAME = "run_code";
 /** MCP-style discovery tool: search the hidden pool without changing the declaration set. */
 export const MCP_FIND_TOOL_NAME = "tool_find";
-/** One durable internal Session shared by every cold-Preset schema probe. */
+/** Legacy internal subagent probe id; still excluded from real Session handling. */
 export const TOOL_MANAGER_PROBE_SESSION_ID = "tool-manager-probe-internal-v1";
+/** A separate fixed Session has root metadata; an old subagent header is immutable. */
+export const TOOL_MANAGER_ROOT_PROBE_SESSION_ID = "tool-manager-root-probe-internal-v1";
+export function isToolManagerProbeSession(id: string | undefined): boolean {
+  return id === TOOL_MANAGER_PROBE_SESSION_ID || id === TOOL_MANAGER_ROOT_PROBE_SESSION_ID;
+}
 
 export type PresetPolicyMap = Record<string, PresetToolPolicy>;
 
@@ -119,7 +124,7 @@ export interface ToolSchemaView {
   description: string;
   parameters: Record<string, unknown>;
   /** Session-only means at least one current live Session supplies the tool. */
-  source?: "preset" | "session";
+  source?: "preset" | "session" | "probe";
   /** Estimated resident tokens for this tool's schema, when supplied by a snapshot. */
   tokens?: number;
 }
@@ -178,6 +183,8 @@ export interface PresetCatalogView {
   broken?: string;
   /** Live Sessions the runtime can associate with this preset (excluding the internal probe). */
   liveSessionCount?: number;
+  /** Root probe reports observation, not guaranteed coverage or authorization. */
+  catalogProbeStatus?: "ok" | "unavailable" | "failed";
   tools: ToolSchemaView[];
   policy: PresetToolPolicy;
   groups: ResolvedGroupView[];

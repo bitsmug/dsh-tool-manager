@@ -36,6 +36,8 @@ import {
   MCP_FIND_TOOL_NAME,
   PTC_TRANSPORT_NAME,
   TOOL_MANAGER_PROBE_SESSION_ID,
+  TOOL_MANAGER_ROOT_PROBE_SESSION_ID,
+  isToolManagerProbeSession,
   type GenerationSettings,
   type ModelCatalogEntryView,
   type ModelCatalogFailureView,
@@ -119,9 +121,16 @@ export class PresetSchemaProbe {
   constructor(
     private readonly context: ContextLike,
     private readonly presets: AgentPresetsSource,
+    private readonly options: { sessionId?: string; root?: boolean } = {},
   ) {}
 
-  inspect(presetId: string): Promise<ToolSchemaLike[]> {
+  /** Legacy consumer: an unavailable probe is an empty reference set. */
+  async inspect(presetId: string): Promise<ToolSchemaLike[]> {
+    return (await this.inspectCatalog(presetId)) ?? [];
+  }
+
+  /** Distinguish an unavailable probe from a successfully read empty scope. */
+  inspectCatalog(presetId: string): Promise<ToolSchemaLike[] | undefined> {
     const operation = this.queue.then(
       () => this.inspectSerial(presetId),
       () => this.inspectSerial(presetId),
@@ -130,22 +139,21 @@ export class PresetSchemaProbe {
     return operation;
   }
 
-  private async inspectSerial(presetId: string): Promise<ToolSchemaLike[]> {
-    if (this.disposed) return [];
+  private async inspectSerial(presetId: string): Promise<ToolSchemaLike[] | undefined> {
+    if (this.disposed) return undefined;
     const presets = resolvePresets(this.presets);
-    if (!presets) return [];
+    if (!presets) return undefined;
     await this.rebind(presets);
     const handle = await this.ensure(presets, presetId);
-    if (!handle) return [];
+    if (!handle) return undefined;
     if (presets.composedPreset(handle.agent.ctx) !== presetId) {
       await presets.recompose(handle.agent.ctx, presetId);
-      // Dynamic preset plugins reconcile Agent-scoped registrations from the
-      // tools/change event emitted by recompose(). Some disposals complete on
-      // the next event-loop turn, so reading immediately can leak the previous
-      // Preset's scoped tools into this catalog result.
-      await nextEventLoopTurn();
     }
-    return handle.agent.ctx.get<ToolRuntimeLike>("tools")?.schemas(handle.agent) ?? [];
+    // Both first creation and recompose can schedule Agent-scoped registrations
+    // and disposal. One turn helps them settle, but is not a completeness proof;
+    // the UI therefore labels these as observations, not guaranteed tools.
+    await nextEventLoopTurn();
+    return handle.agent.ctx.get<ToolRuntimeLike>("tools")?.schemas(handle.agent);
   }
 
   /**
@@ -196,18 +204,25 @@ export class PresetSchemaProbe {
     const setup = async (agentCtx: ContextLike) => {
       await presets.mount(agentCtx, initialPresetId);
     };
-    const existing = await persistence.stat(TOOL_MANAGER_PROBE_SESSION_ID);
+    const sessionId = this.options.sessionId ?? TOOL_MANAGER_PROBE_SESSION_ID;
+    const existing = await persistence.stat(sessionId);
     if (existing) {
+      if (this.options.root) {
+        const header = asRecord(asRecord(existing)?.header);
+        if (!header || header.id !== sessionId || header.cwd !== undefined || header.origin !== undefined || header.parentSession !== undefined || header.isSeeded === true) {
+          throw new Error("fixed root probe session has unexpected metadata; refusing to resume it");
+        }
+      }
       // A broken fixed probe is intentionally not replaced with a random id:
       // falling back to standing schemas is safer than growing Session storage.
       return agents.resume({
-        resumeSessionId: TOOL_MANAGER_PROBE_SESSION_ID,
+        resumeSessionId: sessionId,
         setup,
       });
     }
     return agents.create({
-      sessionId: TOOL_MANAGER_PROBE_SESSION_ID,
-      meta: { agentPreset: initialPresetId, origin: "subagent" },
+      sessionId,
+      meta: { agentPreset: initialPresetId, ...(this.options.root ? {} : { origin: "subagent" as const }) },
       setup,
     });
   }
@@ -215,12 +230,20 @@ export class PresetSchemaProbe {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    await this.queue.catch(() => undefined);
-    const pending = this.initialization;
-    const initialized = pending ? await pending.catch(() => undefined) : undefined;
-    const handle = this.handle ?? initialized;
-    this.handle = undefined;
-    if (handle) await handle.dispose().catch(() => undefined);
+    const teardown = (async () => {
+      await this.queue.catch(() => undefined);
+      const pending = this.initialization;
+      const initialized = pending ? await pending.catch(() => undefined) : undefined;
+      const handle = this.handle ?? initialized;
+      this.handle = undefined;
+      if (handle) await handle.dispose().catch(() => undefined);
+    })();
+    // Never block plugin shutdown forever on a third-party plugin's pending
+    // initialization. Teardown continues and disposes the handle if it settles.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, 3000); });
+    try { await Promise.race([teardown, deadline]); }
+    finally { if (timer) clearTimeout(timer); }
   }
 }
 
@@ -290,36 +313,108 @@ export class DefaultPresetMount {
   }
 }
 
-/** Current live-session additions to the direct preset-scope catalog. */
+export type CatalogProbeStatus = "ok" | "unavailable" | "failed";
+
+/** Live Sessions and independently identified cold-preset probe observations. */
 export interface PresetCatalog {
   schemasFor(presetId: string): ToolSchemaLike[];
-  /** Compose the default before a consumer acquires a preset scope. */
+  liveSchemasFor(presetId: string): ToolSchemaLike[];
+  probeSchemasFor(presetId: string): ToolSchemaLike[];
+  probeStatusFor(presetId: string): CatalogProbeStatus | undefined;
   ensure(presetId: string): Promise<void>;
   ensureAll(): Promise<void>;
 }
 
 export interface PresetCatalogOptions {
   defaultPreset: DefaultPresetMount;
-  /** Current, unmasked baselines of real live Agents of one Preset. */
   observed: (presetId: string) => readonly ToolSchemaLike[];
+  liveCount?: (presetId: string) => number;
+  presets?: AgentPresetsSource;
+  probe?: Pick<PresetSchemaProbe, "inspectCatalog">;
+  /** Bounds repeated re-composition while the settings page is auto-refreshing. */
+  cacheMs?: number;
+  /** Limit a stalled plugin's impact on catalog requests. */
+  probeTimeoutMs?: number;
+  now?: () => number;
 }
 
-/**
- * Build the per-Preset catalog readers shared by the snapshot and save paths.
- *
- * Standing registrations are read directly under a Preset revision lease.
- * This catalog adds only currently live Sessions; no probe or historical
- * observation is treated as evidence that a tool is currently available.
- */
+/** Cold results are provisional and replaced on refresh; they are never historical unions. */
 export function createPresetCatalog(options: PresetCatalogOptions): PresetCatalog {
-  const { defaultPreset, observed } = options;
-  // Preset scopes are read directly by buildSnapshot / schemasForPreset. This
-  // supplemental catalog contains only real live-session baselines: a shared
-  // probe is not a real Session and past observations are not current tools.
+  const { defaultPreset, observed, probe, presets, liveCount } = options;
+  const now = options.now ?? Date.now;
+  const cacheMs = options.cacheMs ?? 60_000;
+  const probeTimeoutMs = options.probeTimeoutMs ?? 10_000;
+  const stalled = new Set<Promise<ToolSchemaLike[] | undefined>>();
+  type Entry = { owner: AgentPresetsLike; fingerprint: string; checked: number; status: CatalogProbeStatus; schemas: ToolSchemaLike[] };
+  const cached = new Map<string, Entry>();
+  const pending = new Map<string, { owner: AgentPresetsLike; fingerprint: string; task: Promise<void> }>();
+  const read = () => presets ? resolvePresets(presets) : undefined;
+  const active = (id: string) => (liveCount ? liveCount(id) > 0 : observed(id).length > 0);
+  const valid = (id: string): Entry | undefined => {
+    const entry = cached.get(id);
+    return entry && entry.owner === read() && now() - entry.checked < cacheMs ? entry : undefined;
+  };
+  const ensureFor = async (id: string, owner: AgentPresetsLike, fingerprint: string): Promise<void> => {
+    if (!probe) return;
+    if (active(id)) { cached.delete(id); return; }
+    const old = valid(id);
+    if (old && old.fingerprint === fingerprint) return;
+    const existing = pending.get(id);
+    if (existing && existing.owner === owner && existing.fingerprint === fingerprint) return existing.task;
+    const request = { owner, fingerprint, task: Promise.resolve() };
+    request.task = (async () => {
+      let status: CatalogProbeStatus = "failed";
+      let schemas: ToolSchemaLike[] = [];
+      try {
+        if (stalled.size === 0) {
+          const operation = Promise.resolve().then(() => probe.inspectCatalog(id));
+          const timedOut = Symbol("probe-timeout");
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<typeof timedOut>((resolve) => { timer = setTimeout(() => resolve(timedOut), probeTimeoutMs); });
+          let result: ToolSchemaLike[] | undefined | typeof timedOut;
+          try { result = await Promise.race([operation, timeout]); }
+          finally { if (timer) clearTimeout(timer); }
+          if (result === timedOut) {
+            // Do not keep queueing more work behind a stalled shared probe.
+            stalled.add(operation);
+            void operation.then(() => stalled.delete(operation), () => stalled.delete(operation));
+          } else {
+            status = result === undefined ? "unavailable" : "ok";
+            schemas = result ?? [];
+          }
+        }
+      } catch { /* Preserve the live and standing sources; do not invent empty success. */ }
+      if (read() === owner && pending.get(id) === request) cached.set(id, { owner, fingerprint, status, schemas, checked: now() });
+    })().finally(() => { if (pending.get(id) === request) pending.delete(id); });
+    pending.set(id, request);
+    await request.task;
+  };
+  const probeFor = (id: string): ToolSchemaLike[] => !active(id) && valid(id)?.status === "ok" ? [...valid(id)!.schemas] : [];
   return {
-    schemasFor: (presetId) => [...observed(presetId)],
-    ensure: async () => { await defaultPreset.ensure(); },
-    ensureAll: async () => { await defaultPreset.ensure(); },
+    liveSchemasFor: (id) => [...observed(id)],
+    probeSchemasFor: probeFor,
+    probeStatusFor: (id) => active(id) || !probe ? undefined : valid(id)?.status ?? "unavailable",
+    schemasFor: (id) => mergeSchemas(probeFor(id), observed(id)),
+    ensure: async (id) => {
+      await defaultPreset.ensure();
+      const owner = read();
+      if (!owner || !probe) return;
+      let inventory;
+      try { inventory = await owner.compositionInventory(); }
+      catch (error) { cached.delete(id); throw error; }
+      const item = inventory.find((entry) => entry.id === id && !entry.broken);
+      if (item) await ensureFor(id, owner, JSON.stringify(item));
+      else cached.delete(id);
+    },
+    ensureAll: async () => {
+      await defaultPreset.ensure();
+      const owner = read();
+      if (!owner || !probe) return;
+      const inventory = await owner.compositionInventory();
+      const currentIds = new Set(inventory.map((item) => item.id));
+      for (const id of cached.keys()) if (!currentIds.has(id)) cached.delete(id);
+      await Promise.all(inventory.filter((item) => !item.broken).map((item) => ensureFor(item.id, owner, JSON.stringify(item))));
+    },
   };
 }
 
@@ -369,7 +464,10 @@ export function apply(ctx: unknown): void {
   const workspaceBinding = new WorkspacePolicyBinding(context, workspaceStore, (message) => warn(context, message));
   runtime.setWorkspacePolicies(workspaceBinding);
   runtime.start();
-  const probe = new PresetSchemaProbe(context, presetsSource);
+  const probe = new PresetSchemaProbe(context, presetsSource, {
+    sessionId: TOOL_MANAGER_ROOT_PROBE_SESSION_ID,
+    root: true,
+  });
   const defaultPreset = new DefaultPresetMount(presetsSource, (message) => warn(context, message));
   // Compose the default preset now, not on the first page load: the composition
   // mounted first owns the reconciliation order every later mode switch needs,
@@ -377,6 +475,9 @@ export function apply(ctx: unknown): void {
   void defaultPreset.ensure();
   const catalog = createPresetCatalog({
     defaultPreset,
+    presets: presetsSource,
+    probe,
+    liveCount: (presetId) => runtime.liveSessionCountFor(presetId),
     observed: (presetId) => runtime.liveSessionSchemasFor(presetId),
   });
   const ensureAllPresetSchemas = (): Promise<void> => catalog.ensureAll();
@@ -409,6 +510,7 @@ export function apply(ctx: unknown): void {
       return policy.groups.some((group) => matchesAnyPattern(toolName, group.patterns));
     },
     excludeAgentId: TOOL_MANAGER_PROBE_SESSION_ID,
+    excludeAgentIds: [TOOL_MANAGER_ROOT_PROBE_SESSION_ID],
     onReloaded: (agent, presetId) => {
       // Re-attaching happens on the Session's next step; this only makes the
       // reader aware early, and is dropped again once a repair succeeds.
@@ -462,8 +564,10 @@ export function apply(ctx: unknown): void {
         config.get(),
         config.revision,
         config.path,
-        catalog.schemasFor,
+        catalog.liveSchemasFor,
         (presetId) => runtime.liveSessionCountFor(presetId),
+        catalog.probeSchemasFor,
+        catalog.probeStatusFor,
       );
       const owned = new Set((await ownedPresets()).map((item) => item.id));
       for (const preset of snapshot.presets) preset.managedByToolManager = owned.has(preset.id);
@@ -599,9 +703,9 @@ export function apply(ctx: unknown): void {
           if (!presetId) throw new Error("presetId is required");
           const inventory = await live.presets.compositionInventory();
           if (!inventory.some((item) => item.id === presetId)) throw new Error(`unknown preset ${JSON.stringify(presetId)}`);
-          await defaultPreset.ensure();
+          await catalog.ensure(presetId);
           const standing = await schemasForPreset(live.presets, live.tools, presetId);
-          const schemas = mergeSchemas(await catalog.schemasFor(presetId), standing)
+          const schemas = mergeSchemas(catalog.schemasFor(presetId), standing)
             .filter((schema) => (
               schema.name !== DISCOVERY_TOOL_NAME
               && schema.name !== PTC_TRANSPORT_NAME
@@ -650,9 +754,9 @@ export function apply(ctx: unknown): void {
           if (!presetId) throw new Error("presetId is required");
           const inventory = await live.presets.compositionInventory();
           if (!inventory.some((item) => item.id === presetId)) throw new Error(`unknown preset ${JSON.stringify(presetId)}`);
-          await defaultPreset.ensure();
+          await catalog.ensure(presetId);
           const standing = await schemasForPreset(live.presets, live.tools, presetId);
-          const schemas = mergeSchemas(await catalog.schemasFor(presetId), standing)
+          const schemas = mergeSchemas(catalog.schemasFor(presetId), standing)
             .filter((schema) => (
               schema.name !== DISCOVERY_TOOL_NAME
               && schema.name !== PTC_TRANSPORT_NAME
@@ -748,7 +852,7 @@ export function apply(ctx: unknown): void {
               // overwrite it until both sources of live ownership are clear.
               const agents = context.get<AgentRegistryLike>("agents");
               if (!agents || typeof manager.listBundles !== "function") throw new Error("无法检查残留策略对应的会话和插件，请检查后重试");
-              if (agents.list().some((agent) => agent.id !== TOOL_MANAGER_PROBE_SESSION_ID && presets.composedPreset(agent.ctx) === id)) throw new Error("残留策略仍被运行中的会话使用，请先关闭相关会话");
+              if (agents.list().some((agent) => !isToolManagerProbeSession(agent.id) && presets.composedPreset(agent.ctx) === id)) throw new Error("残留策略仍被运行中的会话使用，请先关闭相关会话");
               const bundles = await manager.listBundles();
               if (!Array.isArray(bundles)) throw new Error("无法检查残留策略对应的插件，请检查后重试");
               if (bundles.some((bundle) => (bundle.name === `@local/dsh-preset-${id}` && (bundle.installed || bundle.enabled)) || ((bundle.installed || bundle.enabled) && bundle.rows?.some((row: { rowId: string }) => row.rowId === `preset-${id}`)))) {
@@ -825,7 +929,7 @@ export function apply(ctx: unknown): void {
             if (!owned) throw new Error("无法确认该预设由工具管理插件创建，拒绝删除");
             const agents = context.get<AgentRegistryLike>("agents");
             if (!agents) throw new Error("无法检查正在使用的会话，拒绝删除");
-            const inUse = () => agents.list().some((agent) => agent.id !== TOOL_MANAGER_PROBE_SESSION_ID && presets.composedPreset(agent.ctx) === id);
+            const inUse = () => agents.list().some((agent) => !isToolManagerProbeSession(agent.id) && presets.composedPreset(agent.ctx) === id);
             if (inUse()) throw new Error("该预设仍被运行中的会话使用，请关闭相关会话后再删除");
             const manager = context.get<{ removeBundle(name: string): Promise<{ application: string; error?: unknown; warnings?: string[] }> }>("pluginManager");
             if (!manager || typeof manager.removeBundle !== "function") throw new Error("当前 DSH 没有可用的插件卸载服务");
@@ -984,9 +1088,9 @@ function info(context: ContextLike, message: string): void {
 }
 
 /**
- * Every tool name the page can show for one Preset: the standing composition
- * unioned with currently live Agent-scoped registrations. Historical probes
- * are not part of the catalog.
+ * Every tool name the page can show: standing registrations plus current
+ * real-session registrations or the explicitly labelled cold-root probe.
+ * Expired, failed and retired-registry observations are not used.
  *
  * Returns `undefined` if the standing composition cannot be read: unchanged
  * saved groups may be kept, but new or modified groups cannot be validated.
@@ -997,9 +1101,9 @@ export async function visiblePresetToolNames(
   catalog: Pick<PresetCatalog, "schemasFor" | "ensure">,
   presetId: string,
 ): Promise<string[] | undefined> {
+  await catalog.ensure(presetId).catch(() => undefined);
   const standing = await schemasForPreset(presets, tools, presetId).catch(() => undefined);
   if (!standing) return undefined;
-  await catalog.ensure(presetId).catch(() => undefined);
   const names = new Set(standing.map((schema) => schema.name));
   for (const schema of catalog.schemasFor(presetId)) names.add(schema.name);
   return [...names];
