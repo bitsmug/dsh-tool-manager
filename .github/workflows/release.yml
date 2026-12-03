@@ -1,18 +1,26 @@
 name: Release
 
-# A tag is the ONLY trigger. Everything the release needs is verified here,
-# on the tagged commit itself — the workflow does not poll `ci.yml` and does
-# not depend on CI having run on `main` first.
+# Tag pushes publish normally. A manual run can rebuild an existing tag using
+# the current workflow, without moving the tag or publishing the branch head.
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build (for example v1.7.0)
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 # Two tags pushed in quick succession must not publish concurrently. The
 # group is per-tag, and an in-flight release is never cancelled midway — a
 # half-published release is worse than a queued one.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -32,6 +40,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -52,11 +62,11 @@ jobs:
       - name: Tag must match package.json version
         run: |
           pkg="$(node -p "require('./package.json').version")"
-          if [ "v$pkg" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $pkg"
+          if [ "v$pkg" != "$RELEASE_TAG" ]; then
+            echo "::error::tag $RELEASE_TAG does not match package.json version $pkg"
             exit 1
           fi
-          echo "tag $GITHUB_REF_NAME matches package.json ✓"
+          echo "tag $RELEASE_TAG matches package.json ✓"
       - name: Pack tested bundle
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"
@@ -77,12 +87,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: Extract release notes from CHANGELOG.md
         id: changelog
         uses: release-flow/keep-a-changelog-action@v3
         with:
           command: query
-          version: ${{ github.ref_name }}
+          version: ${{ env.RELEASE_TAG }}
       - uses: actions/download-artifact@v4
         with:
           name: release-bundle
@@ -90,6 +102,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           body: ${{ steps.changelog.outputs.release-notes }}
           files: ${{ runner.temp }}/release-bundle/dsh-tool-manager.tgz
           fail_on_unmatched_files: true
@@ -102,11 +115,16 @@ jobs:
   # `--provenance` explicitly is unnecessary (it disables npm's own
   # public/private check for public repos).
   publish-npm:
+    # Forks must not publish the upstream package by accident. A fork that owns
+    # its npm package and has configured OIDC may explicitly set this variable.
+    if: ${{ github.repository == 'pan17/dsh-tool-manager' || vars.ENABLE_NPM_PUBLISH == 'true' }}
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           # npm's documented floor for OIDC is npm 11.5.1 + Node 22.14. Node 24

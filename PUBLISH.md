@@ -96,17 +96,17 @@ git push origin main --tags
 
 ### 4. 自动验证与发布
 
-推送 tag 后，GitHub Actions 自动触发 `.github/workflows/release.yml`，依赖链是 `verify → release → publish-npm`：
+推送 tag 后，GitHub Actions 自动触发 `.github/workflows/release.yml`，依赖链是 `verify → release → publish-npm`。如果需要用最新工作流重试现有 tag，可在 Actions → Release → Run workflow 中选择包含新工作流的 `main` 分支，并输入已有 tag（例如 `v1.7.0`）；三个 job 都检出该 tag 指向的提交，不会将 `main` 的源码误发布为旧版本。工作流更新不会改变已经运行的旧任务，直接重跑旧任务仍使用旧工作流：
 
 1. **`verify`** — 在**该 tag 指向的提交上**运行 `npm ci` / `npm run build` / `npm test`，校验 tag 与 `package.json` 版本一致，并打包上传构建产物。不一致时不会创建 Release。
 2. **`release`** — 从 CHANGELOG 抽取该版本段落，创建 GitHub Release，并附加 verify job 构建的 `dsh-tool-manager.tgz`，供 DSH 直接安装。抽不到该版本段落或缺少安装包会失败。
-3. **`publish-npm`** — `npm ci` → `npm publish`（`prepublishOnly` 已内置 build + test 双保险，工作流不再重复 build）。
+3. **`publish-npm`** — 默认仅在上游 `pan17/dsh-tool-manager` 仓库执行 `npm ci` → `npm publish`；fork 默认跳过，因此只创建 GitHub Release，避免误发布上游包。fork 只有在拥有自己的 npm 包并完成 OIDC 配置后，才可通过 GitHub Actions 仓库变量 `ENABLE_NPM_PUBLISH=true` 显式启用（`prepublishOnly` 已内置 build + test）。
 
 > **为什么不再轮询 CI**：早期版本用 `gh api` 轮询该提交的 CI 结论。但 `ci.yml` 只在 `push: branches: [main]` 触发，单独推 tag 时根本没有 CI 可等（必然超时），所以现在 `verify` 在 tag 提交上原地验证，没有需要等待的对象。
 
 > **`publish-npm` 等的是 `release`，不是 `verify`**。这是有意的：Release 创建失败（CHANGELOG 缺段落、API 抖动）时 npm 必须**不发**，否则两个产物会漂移。
 
-> **前置条件（npm 认证走 OIDC Trusted Publishing，不需要 secret）**：`publish-npm` 不读任何 token，而是用 GitHub Actions 的 OIDC 身份向 npm 换一个短时凭证。第一次配置：
+> **前置条件（仅启用 npm 发布时）**：`publish-npm` 使用 OIDC Trusted Publishing，不读取长期 token。fork 必须使用自己拥有的包名、对应仓库地址和 trusted publisher，不能直接发布上游包。以原上游配置为例：
 >
 > 1. npmjs.com → 包 `dsh-tool-manager` → **Settings → Trusted publishing** → Add trusted publisher → **GitHub Actions**；
 > 2. 填 **Organization or user** `pan17`、**Repository** `dsh-tool-manager`、**Workflow filename** `release.yml`（只写文件名、必须带 `.yml`）；
