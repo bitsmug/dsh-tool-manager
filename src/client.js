@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
 			".tm_tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0}.tm_tool{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.13))}.tm_tool_name{font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace}.tm_group_ref{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;background:rgba(128,128,128,.12);color:var(--dsw-alias-label-secondary,#9097a4);font:400 10px/1.5 ui-sans-serif,system-ui,sans-serif;vertical-align:middle}.tm_group_name{display:inline-block;margin-left:4px;color:var(--dsw-alias-label-secondary,#9097a4);font:400 10px/1.5 ui-sans-serif,system-ui,sans-serif;vertical-align:middle}.tm_tool_desc{font-size:11px;color:var(--dsw-alias-label-secondary,#9097a4);line-height:1.4;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}",
 			".tm_row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tm_input{box-sizing:border-box;min-width:130px;flex:1;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:7px;background:var(--dsw-alias-bg-base,#17191d);color:inherit;padding:7px 9px;font:inherit;font-size:12px}.tm_code{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;color:#9da8ff}.tm_notice{padding:12px;border-radius:9px;background:color-mix(in srgb,#f59e0b 12%,transparent);font-size:12px}.tm_error{padding:12px;border-radius:9px;background:color-mix(in srgb,#ef4444 12%,transparent);color:#fca5a5;font-size:12px}",
 			".tm_filters{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.tm_chip{appearance:none;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:999px;background:transparent;color:inherit;padding:4px 9px;cursor:pointer;font:inherit;font-size:11px}.tm_chip.active{border-color:#7c8cff;background:color-mix(in srgb,#7c8cff 16%,transparent)}",
-			".tm_stats{display:flex;flex-wrap:nowrap;gap:6px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.13))}.tm_stat{flex:1 1 0;min-width:0;padding:6px 7px;border-radius:7px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.07));border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.15))}.tm_stat_value{font-size:15px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm_stat_label{margin-top:2px;font-size:10px;line-height:1.3;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:560px){.tm_stats{flex-wrap:wrap}.tm_stat{flex:1 1 30%}}",
+			".tm_stats{display:flex;flex-wrap:nowrap;gap:0;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.13))}.tm_stat{flex:1 1 0;min-width:0;padding:4px 8px}.tm_stat+.tm_stat{border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.15))}.tm_stat_value{font-size:14px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm_stat_label{margin-top:2px;font-size:10px;line-height:1.3;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:560px){.tm_stats{flex-wrap:wrap}.tm_stat{flex:1 1 30%}.tm_head{flex-direction:column;align-items:stretch}.tm_head>.tm_row{justify-content:flex-end}.tm_preset_picker .tm_select_wrap{flex:1 1 220px}.tm_preset_picker .tm_preset_select{min-width:0;width:100%}}",
 			".tm_token{display:inline-flex;align-items:center;margin-left:6px;padding:1px 6px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:999px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.09));font:600 10px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;vertical-align:middle}.tm_tool>.tm_token{margin-left:auto;flex:0 0 auto}.tm_stat_extra{margin-top:1px;font-size:9.5px;line-height:1.3;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
 			".tm_help{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:50%;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.08));color:var(--dsw-alias-label-secondary,#9097a4);font:700 10px/1 ui-sans-serif,system-ui,sans-serif;cursor:help;vertical-align:middle;outline:none}.tm_help:hover,.tm_help:focus-visible{border-color:#7c8cff;color:#9da8ff}.tm_help::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);width:min(520px,calc(100vw - 48px));max-width:none;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:9px;background:var(--dsw-alias-bg-base,#17191d);box-shadow:0 14px 40px rgba(0,0,0,.35);color:var(--dsw-alias-label-primary,#e7e9ed);font:400 12px/1.65 ui-sans-serif,system-ui,sans-serif;white-space:pre-line;text-align:left;opacity:0;visibility:hidden;pointer-events:none;z-index:30;transition:opacity .12s ease}.tm_help:hover::after,.tm_help:focus-visible::after{opacity:1;visibility:visible}",
 			".tm_badge{display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:700;line-height:1.35;letter-spacing:.02em;vertical-align:middle;color:#fff}.tm_badge.off{background:#b42318;border-color:#d92d20;color:#fff}.tm_badge.cold{background:#4338ca;border-color:#6366f1;color:#fff}.tm_badge.live{background:#15803d;border-color:#22c55e;color:#fff}.tm_badge.ptc{background:#6d28d9;border-color:#a78bfa;color:#fff}.tm_badge.native{background:#334155;border-color:#64748b;color:#fff}",
@@ -73,23 +73,70 @@ window.__ModuleLoader__.load({
 			});
 		}
 
-		// Only catalog fields may cross this boundary: configuration and revision
-		// remain tied to the snapshot on which the user's draft was based.
+		function sameJson(left, right) {
+			if (left === right) return true;
+			if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+			const leftArray = Array.isArray(left), rightArray = Array.isArray(right);
+			if (leftArray !== rightArray) return false;
+			if (leftArray) return left.length === right.length && left.every((item, index) => sameJson(item, right[index]));
+			const keys = Object.keys(left);
+			return keys.length === Object.keys(right).length && keys.every((key) => Object.prototype.hasOwnProperty.call(right, key) && sameJson(left[key], right[key]));
+		}
+		// Preserve the rendered order and identity if a polling response describes
+		// the same schemas in a different registry or object-key order.
+		function sameCatalogTools(current, incoming) {
+			if (!Array.isArray(current) || current.length !== incoming.length || !current.every((tool) => tool && typeof tool.name === "string")) return false;
+			const previous = new Map(current.map((tool) => [tool.name, tool]));
+			if (previous.size !== current.length || new Set(incoming.map((tool) => tool.name)).size !== incoming.length) return false;
+			return incoming.every((tool) => previous.has(tool.name) && sameJson(previous.get(tool.name), tool));
+		}
+		// Only catalog fields cross this boundary; policy and revision remain tied
+		// to the snapshot on which the draft was based.
 		function mergeLiveCatalog(current, incoming) {
 			if (!current || !Array.isArray(current.presets) || !incoming || !Array.isArray(incoming.presets)) return current;
 			const byId = new Map(incoming.presets.filter((p) => p && typeof p.id === "string").map((p) => [p.id, p]));
-			return { ...current, presets: current.presets.map((preset) => {
+			let changed = false;
+			const presets = current.presets.map((preset) => {
 				const next = byId.get(preset.id);
 				if (!next || next.broken || !Array.isArray(next.tools) || !next.tools.every((tool) => tool && typeof tool.name === "string")) return preset;
-				const merged = { ...preset, tools: next.tools,
+				const merged = { ...preset, tools: sameCatalogTools(preset.tools, next.tools) ? preset.tools : next.tools,
 					...(Number.isSafeInteger(next.liveSessionCount) && next.liveSessionCount >= 0 ? { liveSessionCount: next.liveSessionCount } : {}),
 					...(["ok", "unavailable", "failed"].includes(next.catalogProbeStatus) ? { catalogProbeStatus: next.catalogProbeStatus } : {}),
 					...(next.transport === "native" || next.transport === "ptc" ? { transport: next.transport } : {}),
 					...(typeof next.constantTokens === "number" && Number.isFinite(next.constantTokens) ? { constantTokens: next.constantTokens } : {}),
 				};
 				if (next.liveSessionCount > 0 && !next.catalogProbeStatus) delete merged.catalogProbeStatus;
+				if (next.transport === "native" && next.constantTokens === undefined) delete merged.constantTokens;
+				if (merged.tools === preset.tools && merged.liveSessionCount === preset.liveSessionCount
+					&& merged.catalogProbeStatus === preset.catalogProbeStatus && merged.transport === preset.transport
+					&& merged.constantTokens === preset.constantTokens) return preset;
+				changed = true;
 				return merged;
-			}) };
+			});
+			return changed ? { ...current, presets } : current;
+		}
+		// Automatic polling shares the in-flight lock but never animates controls.
+		function runCatalogRefresh(manual, inFlight, actions) {
+			if (manual && inFlight.manualPromise) return inFlight.manualPromise;
+			if (inFlight.current) {
+				if (!manual || !inFlight.promise) return Promise.resolve(false);
+				actions.setRefreshing(true); actions.clearError();
+				// A poll may have sampled data before this click. Once it settles,
+				// request again so a manual refresh reflects the user's action.
+				const queued = inFlight.promise.then(() => {
+					if (!actions.usable || actions.usable()) return runCatalogRefresh(false, inFlight, actions);
+					actions.cancelled?.();
+				}).finally(() => { inFlight.manualPromise = undefined; actions.setRefreshing(false); });
+				inFlight.manualPromise = queued;
+				return queued;
+			}
+			inFlight.current = true;
+			if (manual) { actions.setRefreshing(true); actions.clearError(); }
+			const operation = Promise.resolve().then(actions.request).then(actions.accept).catch(actions.failure)
+				.finally(() => { inFlight.current = false; inFlight.promise = undefined; if (manual) { inFlight.manualPromise = undefined; actions.setRefreshing(false); } });
+			inFlight.promise = operation;
+			if (manual) inFlight.manualPromise = operation;
+			return operation;
 		}
 		function groupOpenForQuery(expanded, key, members, needle) {
 			return !!expanded[key] || (!!needle && members.some((tool) => matchesQuery(tool, needle)));
@@ -412,17 +459,20 @@ window.__ModuleLoader__.load({
 		}
 		function catalogProbeNotice(preset) {
 			const messages = {
-				ok: "冷预设内部探测已完成；探测结果取决于内部会话的环境，不保证实际会话可用。",
 				unavailable: "冷预设内部探测不可用；目录可能不完整。",
 				failed: "冷预设内部探测失败；目录可能不完整。",
 			};
 			return Object.prototype.hasOwnProperty.call(messages, preset.catalogProbeStatus) ? messages[preset.catalogProbeStatus] : null;
 		}
+		function groupMemberLabel(toolName, groupName, loading, disabled) {
+			const mode = loading === "always" ? "常驻" : loading === "off" ? "关闭" : "按需";
+			return toolName + "，" + groupName + "，" + mode + "组" + (disabled && loading !== "off" ? "，已关闭" : "");
+		}
 		function toolSourceBadge(tool) {
-			if (tool.source === "probe") return h("span", { className: "tm_badge cold", title: "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。" }, "探测工具");
+			if (tool.source === "probe") return h("span", { className: "tm_badge cold", role: "note", "aria-label": "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。", title: "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。" }, "探测工具");
 			return tool.source === "session"
-				? h("span", { className: "tm_badge ptc", title: "会话额外工具：仅表示至少一个当前活跃会话中存在，不保证所选工作区或其他会话可用。" }, "会话工具")
-				: h("span", { className: "tm_badge native", title: "预设工具" }, "预设工具");
+				? h("span", { className: "tm_badge ptc", role: "note", "aria-label": "会话工具：至少一个活跃会话具有此工具，其他会话不一定可用。", title: "至少一个活跃会话具有此工具，其他会话不一定可用。" }, "会话工具")
+				: null;
 		}
 		function groupDraftIssues(preset, savedPolicy) {
 			const disabled = new Set(preset.policy.disabled || []);
@@ -852,6 +902,8 @@ window.__ModuleLoader__.load({
 			const catalogPresetIds = react.useRef([]);
 			catalogPresetIds.current = (snapshot && snapshot.presets || []).map((preset) => preset.id);
 			const refreshCatalogRef = react.useRef(null);
+			const catalogMounted = react.useRef(false);
+			react.useEffect(() => { catalogMounted.current = true; return () => { catalogMounted.current = false; }; }, []);
 			const [catalogRefreshing, setCatalogRefreshing] = react.useState(false);
 			const [catalogError, setCatalogError] = react.useState("");
 			const catalogPaused = !draft || busy || autoGrouping || !!(modal || aiConfirm || autoPreview || copyDialog || createPreset || deletePreset);
@@ -860,23 +912,30 @@ window.__ModuleLoader__.load({
 			react.useEffect(() => {
 				if (catalogPaused) { refreshCatalogRef.current = null; return undefined; }
 				let live = true;
-				const refresh = (manual) => {
-					if (catalogInFlight.current) return;
-					catalogInFlight.current = true;
-					setCatalogRefreshing(true);
-					if (manual) setCatalogError("");
-					api("/snapshot").then((value) => {
+				const refresh = (manual) => runCatalogRefresh(manual, catalogInFlight, {
+					setRefreshing: setCatalogRefreshing,
+					clearError: () => setCatalogError(""),
+					usable: () => live && !catalogBlocked.current,
+					cancelled: () => { if (catalogMounted.current) setCatalogError("刷新已暂停，请在当前操作结束后重试。"); },
+					request: () => api("/snapshot"),
+					accept: (value) => {
 						if (!value || !Array.isArray(value.presets)) throw new Error("服务器返回的工具目录不完整");
-						if (!live || catalogBlocked.current) return;
+						if (!live || catalogBlocked.current) {
+							if (manual && catalogMounted.current) setCatalogError("刷新已暂停，请在当前操作结束后重试。");
+							return;
+						}
 						setSnapshot((current) => mergeLiveCatalog(current, value));
 						setDraft((current) => mergeLiveCatalog(current, value));
 						const returnedIds = new Set(value.presets.filter(Boolean).map((preset) => preset.id));
 						if (catalogPresetIds.current.some((id) => !returnedIds.has(id)) || value.presets.some((p) => p && (p.broken || !Array.isArray(p.tools) || !p.tools.every((tool) => tool && typeof tool.name === "string")))) {
 							setCatalogError("部分预设未返回或目录读取失败，已保留原有目录，可能不是最新状态。");
 						} else setCatalogError("");
-					}).catch((e) => { if (live) setCatalogError("刷新工具目录失败，当前显示上次结果：" + String(e.message || e)); })
-						.finally(() => { catalogInFlight.current = false; setCatalogRefreshing(false); });
-				};
+					},
+					failure: (e) => {
+						if (live && !catalogBlocked.current) setCatalogError("刷新工具目录失败，当前显示上次结果：" + String(e.message || e));
+						else if (manual && catalogMounted.current) setCatalogError("刷新已暂停，请在当前操作结束后重试。");
+					},
+				});
 				refreshCatalogRef.current = refresh;
 				const timer = setInterval(() => refresh(false), 9000);
 				return () => { live = false; refreshCatalogRef.current = null; clearInterval(timer); };
@@ -1649,16 +1708,12 @@ window.__ModuleLoader__.load({
 				const title = (group.name || "").trim() || "未命名分组";
 				const loading = groupLoading(group);
 				const groupDisabledSet = new Set(groupDisabled(group));
-				const memberStatus = (tool) => {
-					if (disabled.has(tool.name) || loading === "off" || groupDisabledSet.has(tool.name)) return { label: "关闭", className: "off" };
-					return loading === "always" ? { label: "常驻", className: "live" } : { label: "按需", className: "cold" };
-				};
-				return h("div", { className: "tm_group", key: key },
+				return h("div", { className: "tm_group", key: key, role: "group", "aria-label": title + "，" + (loading === "always" ? "常驻" : loading === "off" ? "关闭" : "按需") + "组" },
 					h("div", { className: "tm_group_bar" },
-						h("button", { className: "tm_chevron", title: open ? "收起" : "展开", onClick: () => setExpanded((current) => ({ ...current, [key]: !current[key] })) }, open ? "▾" : "▸"),
-						h("button", { className: "tm_group_main", onClick: () => setExpanded((current) => ({ ...current, [key]: !current[key] })) },
+						h("button", { className: "tm_chevron", title: open ? "收起" : "展开", "aria-label": (open ? "收起" : "展开") + title, "aria-expanded": open, ...(open ? { "aria-controls": "tm-group-" + key } : {}), onClick: () => setExpanded((current) => ({ ...current, [key]: !current[key] })) }, open ? "▾" : "▸"),
+						h("button", { className: "tm_group_main", "aria-expanded": open, ...(open ? { "aria-controls": "tm-group-" + key } : {}), onClick: () => setExpanded((current) => ({ ...current, [key]: !current[key] })) },
 							h("div", { className: "tm_group_title" }, title),
-							h("div", { className: "tm_group_sub" }, group.description || "没有描述"),
+							group.description ? h("div", { className: "tm_group_sub" }, group.description) : null,
 						),
 						h("select", {
 							className: "tm_group_mode " + loading,
@@ -1680,22 +1735,23 @@ window.__ModuleLoader__.load({
 						h("button", { className: "tm_btn", onClick: () => openEdit(group) }, "编辑"),
 						h("button", { className: "tm_btn", onClick: () => deleteGroup(key) }, "删除"),
 					),
-					open ? h("div", { className: "tm_group_body" },
+					open ? h("div", { className: "tm_group_body", id: "tm-group-" + key },
 						unavailablePatterns.length ? h("div", { className: "tm_notice" }, "以下配置当前没有匹配的工具，会原样保留：", unavailablePatterns.join("、")) : null,
 						members.length ? members.map((tool) => {
 							const tokens = toolTokens(tool);
-							const status = memberStatus(tool);
+							const individuallyDisabled = loading !== "off" && (disabled.has(tool.name) || groupDisabledSet.has(tool.name));
 							const memberTag = loading === "off" ? "div" : "label";
-							return h(memberTag, { className: "tm_member", key: tool.name },
+							return h(memberTag, { className: "tm_member", key: tool.name, ...(loading === "off" ? { role: "group", "aria-label": groupMemberLabel(tool.name, title, loading, false) } : {}) },
 								loading === "off" ? null : h("input", {
 									type: "checkbox",
+									"aria-label": groupMemberLabel(tool.name, title, loading, individuallyDisabled),
 									checked: !groupDisabledSet.has(tool.name) && !disabled.has(tool.name),
 									disabled: disabled.has(tool.name),
 									title: disabled.has(tool.name) ? "该工具由 Preset 级设置关闭" : "取消勾选＝在本组内禁用此工具",
 									onChange: (event) => setGroupMemberDisabled(key, tool.name, !event.target.checked),
 								}),
 								h("span", null,
-									h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool), h("span", { className: "tm_badge " + status.className }, status.label), tokenBadge(tokens, "估算（" + unitNote + "）：" + formatTokenAmount(tokens) + " tok/轮")),
+									h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool), individuallyDisabled ? h("span", { className: "tm_badge off" }, "关闭") : null, tokenBadge(tokens, "估算（" + unitNote + "）：" + formatTokenAmount(tokens) + " tok/轮")),
 									h("div", { className: "tm_tool_desc", title: tool.description }, tool.description),
 								),
 							);
@@ -1721,7 +1777,7 @@ window.__ModuleLoader__.load({
 					}),
 					h("span", null,
 						h("div", { className: "tm_tool_name" }, tool.name, toolSourceBadge(tool),
-							enabled ? h("span", { className: "tm_badge live" }, "常驻") : h("span", { className: "tm_badge off" }, "关闭"),
+							!enabled ? h("span", { className: "tm_badge off" }, "关闭") : null,
 							owner && filter === "disabled"
 								? h("span", null,
 									h("span", { className: "tm_group_ref" }, "所属组："),
@@ -2241,10 +2297,10 @@ window.__ModuleLoader__.load({
 
 			return h("div", { className: "tm_root" },
 				h("div", { className: "tm_head" },
-					h("div", null, h("h2", null, "Agent 工具管理"), h("div", { className: "tm_muted" }, "按每个 Agent 预设开关工具。点「手动分组」把工具整理成常驻、按需或关闭组：常驻组直接可用，按需组平时模型看不到、需要时先查目录再打开，关闭组整组不声明。")),
+					h("div", null, h("h2", null, "Agent 工具管理"), h("div", { className: "tm_muted" }, "按预设管理工具与分组")),
 					h("div", { className: "tm_row" },
 						h("button", { className: "tm_btn", onClick: () => refreshCatalogRef.current && refreshCatalogRef.current(true), disabled: catalogPaused || catalogRefreshing }, catalogRefreshing ? "刷新目录中…" : "刷新工具目录"),
-						h("button", { className: "tm_btn", onClick: reload, disabled: busy || autoGrouping || catalogRefreshing }, "刷新配置"),
+						h("button", { className: "tm_btn", onClick: reload, disabled: busy || autoGrouping || catalogRefreshing, title: draft.configPath ? "重新读取 " + draft.configPath : "重新读取配置" }, "刷新配置"),
 						h("button", {
 							className: "tm_btn primary",
 							onClick: save,
@@ -2253,19 +2309,18 @@ window.__ModuleLoader__.load({
 						}, busy ? "处理中…" : "保存"),
 					),
 				),
-				dirty ? h("div", { className: "tm_notice", role: "status" }, "有未保存的修改。请点击保存；刷新或离开页面前系统会提醒你。") : null,
+				dirty ? h("div", { className: "tm_notice", role: "status" }, "有未保存的修改。") : null,
 				catalogError ? h("div", { className: "tm_error", role: "alert" }, catalogError) : null,
 				!draft.writable ? h("div", { className: "tm_notice" }, "当前配置文件不可写，不能保存。") : null,
 				error ? h("div", { className: "tm_error" },
 					errorPreset && errorPreset !== preset.id
 						? h("div", { className: "tm_row" },
-							h("span", null, "这条错误来自 Preset “", errorPreset, "”，不是当前显示的 “", preset.id, "”。"),
+							h("span", null, error),
 							h("button", { className: "tm_btn", onClick: () => { setActive(errorPreset); setQuery(""); setFilter("all"); } }, "切换到它"),
 						)
 						: error,
 				) : null,
 				message ? h("div", { className: "tm_notice" }, message) : null,
-				draft.configPath ? h("div", { className: "tm_muted" }, "配置文件：", h("span", { className: "tm_code" }, draft.configPath)) : null,
 				h("div", { className: "tm_preset_picker" },
 					h("label", { htmlFor: "tm-preset-select" }, "Agent Preset"),
 					h("span", { className: "tm_select_wrap" },
@@ -2317,6 +2372,8 @@ window.__ModuleLoader__.load({
 					h("div", { className: "tm_panel_head" },
 						h("div", null,
 							h("b", null, "工具目录", h("span", { className: "tm_help", tabIndex: 0, "aria-label": "工具目录说明", "data-tip": toolCatalogHelp(mcpMode) }, "?")),
+							(preset.tools || []).some((tool) => tool.source === "session") ? h("span", { className: "tm_muted", style: { marginLeft: "8px" } }, "会话工具可能因会话而异") : null,
+							preset.catalogProbeStatus === "ok" ? h("span", { className: "tm_muted", style: { marginLeft: "8px", position: "relative" } }, "内部探测 · 仅供参考", h("span", { className: "tm_help", tabIndex: 0, "aria-label": "内部探测结果依赖内部会话环境，不保证实际会话可用。", "data-tip": "当前没有活跃会话；探测结果依赖内部会话环境，不保证实际会话可用。" }, "?")) : null,
 						),
 						h("div", { className: "tm_row" },
 							h("button", { className: "tm_btn", onClick: startAutoGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "用" + generationLabel + "对未分组且未关闭的工具进行聚类" : "没有可自动分组的工具" }, autoGrouping ? "自动分组中…" : "自动分组"),
@@ -2353,11 +2410,8 @@ window.__ModuleLoader__.load({
 							h("div", { className: "tm_stat", key: label }, h("div", { className: "tm_stat_value" }, value), h("div", { className: "tm_stat_label" }, label), h("div", { className: "tm_stat_extra", title }, extra)),
 						),
 					),
-					Number.isSafeInteger(preset.liveSessionCount) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } },
-						preset.liveSessionCount > 0
-							? "当前预设已采集 " + preset.liveSessionCount + " 个活跃会话；会话工具只表示至少一个会话中存在。"
-							: "当前预设没有已采集的活跃会话；目录可能包含预设作用域或内部探测到的工具。请确认会话使用此预设并保持活跃，然后刷新工具目录。",
-					) : null,
+					preset.liveSessionCount === 0 && !preset.catalogProbeStatus
+						? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, "暂无活跃会话，工具目录可能不完整。") : null,
 					catalogProbeNotice(preset) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, catalogProbeNotice(preset)) : null,
 					h("div", { className: "tm_row", style: { padding: "10px 14px" } },
 						h("input", { className: "tm_input", value: query, placeholder: "搜索工具名、描述或组名", onChange: (e) => setQuery(e.target.value) }),
@@ -2365,18 +2419,16 @@ window.__ModuleLoader__.load({
 							[["all", "全部"], ["live", "常驻"], ["cold", "按需"], ["disabled", "已关闭"]].map(([id, label]) =>
 								h("button", { key: id, className: "tm_chip" + (filter === id ? " active" : ""), onClick: () => setFilter(id) }, label),
 							),
+							filter === "all" && !needle && listedGroups.some((group) => !expanded[group._key])
+								? h("button", { className: "tm_btn", onClick: () => setExpanded((current) => {
+									const next = { ...current }; for (const group of listedGroups) next[group._key] = true; return next;
+								}) }, "全部展开") : null,
 						),
 					),
 					orphans.length ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } },
 						"策略里有已不存在的关闭项：", h("span", { className: "tm_code" }, orphans.join(", ")), " ",
 						h("button", { className: "tm_btn", onClick: () => mutatePreset((target) => { target.policy.disabled = (target.policy.disabled || []).filter((name) => !orphans.includes(name)); }) }, "清除"),
 					) : null,
-					filter === "all" && !needle && listedGroups.some((group) => !expanded[group._key])
-						? h("div", { className: "tm_row tm_muted", style: { padding: "0 14px 10px" } },
-							"共 " + stats.totalTools + " 个工具；部分工具在折叠的组内，点击组名展开。",
-							h("button", { className: "tm_btn", onClick: () => setExpanded((current) => {
-								const next = { ...current }; for (const group of listedGroups) next[group._key] = true; return next;
-							}) }, "全部展开")) : null,
 					listedGroups.map(renderGroup),
 					visibleTools.length ? h("div", { className: "tm_tools" }, visibleTools.map(renderTool)) : null,
 					empty ? h("div", { className: "tm_muted", style: { padding: "14px" } },

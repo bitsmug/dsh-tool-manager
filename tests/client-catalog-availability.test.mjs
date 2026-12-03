@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
-  .replace('exports.apply = apply;', 'exports.testApi = { groupDraftIssues, groupEditorRisk, toolSourceBadge, mergeLiveCatalog, catalogProbeNotice }; exports.apply = apply;');
+  .replace('exports.apply = apply;', 'exports.testApi = { groupDraftIssues, groupEditorRisk, toolSourceBadge, mergeLiveCatalog, catalogProbeNotice, groupMemberLabel }; exports.apply = apply;');
 let plugin;
 vm.runInNewContext(source, { window: { __ModuleLoader__: { load: (entry) => {
   plugin = entry.factory((name) => name === 'react' ? { createElement: (type, props, ...children) => ({ type, props, children }) } : {});
 } } } });
-const { groupDraftIssues, groupEditorRisk, toolSourceBadge, mergeLiveCatalog, catalogProbeNotice } = plugin.testApi;
+const { groupDraftIssues, groupEditorRisk, toolSourceBadge, mergeLiveCatalog, catalogProbeNotice, groupMemberLabel } = plugin.testApi;
 const group = { name: '旧组', description: '描述', patterns: ['gone*'], loading: 'always', disabled: ['gone_one'] };
 const policy = { groups: [group], disabled: ['gone_two'] };
 const preset = (p, tools = []) => ({ policy: p, tools });
@@ -41,20 +41,34 @@ test('editor rejects wildcards and unavailable patterns or disabled names', () =
 test('source badge identifies only session extras and explains observation scope', () => {
   const badge = toolSourceBadge({source:'session'});
   assert.equal(badge.children[0], '会话工具');
-  assert.match(badge.props.title, /当前活跃会话/);
-  assert.match(badge.props.title, /不保证所选工作区或其他会话可用/);
-  assert.equal(toolSourceBadge({}).children[0], '预设工具');
-  assert.equal(toolSourceBadge({source:'preset'}).children[0], '预设工具');
+  assert.match(badge.props.title, /活跃会话/);
+  assert.match(badge.props.title, /其他会话不一定可用/);
+  assert.match(badge.props['aria-label'], /其他会话不一定可用/);
+  assert.match(source, /会话工具可能因会话而异/);
+  assert.equal(toolSourceBadge({}), null);
+  assert.equal(toolSourceBadge({source:'preset'}), null);
   const probe = toolSourceBadge({source:'probe'});
   assert.equal(probe.children[0], '探测工具');
   assert.match(probe.props.title, /内部探测会话/);
   assert.match(probe.props.title, /不保证实际会话可用/);
 });
 
+test('group member accessibility labels include inherited and individual status', () => {
+  assert.equal(groupMemberLabel('read','文件','always',false), 'read，文件，常驻组');
+  assert.equal(groupMemberLabel('read','文件','ondemand',true), 'read，文件，按需组，已关闭');
+  assert.equal(groupMemberLabel('read','文件','off',false), 'read，文件，关闭组');
+});
+
+test('group controls expose expansion state and a live target only when expanded', () => {
+  assert.match(source, /"aria-expanded": open/);
+  assert.match(source, /open \? \{ "aria-controls": "tm-group-" \+ key \} : \{\}/);
+  assert.match(source, /className: "tm_group_body", id: "tm-group-" \+ key/);
+});
+
 test('probe status notices are conditional and distinguish outcomes', () => {
   assert.equal(catalogProbeNotice({}), null);
   assert.equal(catalogProbeNotice({catalogProbeStatus:'unknown'}), null);
-  assert.match(catalogProbeNotice({catalogProbeStatus:'ok'}), /已完成.*不保证/);
+  assert.equal(catalogProbeNotice({catalogProbeStatus:'ok'}), null);
   assert.match(catalogProbeNotice({catalogProbeStatus:'unavailable'}), /不可用/);
   assert.match(catalogProbeNotice({catalogProbeStatus:'failed'}), /失败/);
 });
