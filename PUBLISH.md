@@ -67,7 +67,7 @@ npm pack --dry-run   # 查看将发布的文件清单（dist/、README、LICENSE
 - Bug 修复...
 ```
 
-> 这是 GitHub Release Notes 的数据源，**每次发版必做**。抽不到该版本段落，`release` job 会直接失败。
+> 这是 GitHub Release Notes 的数据源，**每次发版必做**。每个正式版本标题必须包含有效的 `YYYY-MM-DD` 日期；遗漏日期会导致 Release Notes 提取报 `Invalid time value`。`npm test` 会检查所有版本标题及当前包版本，抽不到版本段落时 `release` job 也会失败。
 
 ### 2. 更新版本号
 
@@ -122,7 +122,7 @@ git push origin main --tags
 | 失败点 | 后果 | 处理 |
 |---|---|---|
 | `verify` 红（测试或 tag/版本不一致） | 无 Release、无 npm 版本 | 修好、删 tag 重打（`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`，再 `git tag vX.Y.Z && git push origin vX.Y.Z`） |
-| `release` 红（CHANGELOG 缺该版本段落） | 无 npm 版本 | 补 CHANGELOG 后重打 tag |
+| `release` 红（CHANGELOG 缺该版本段落或日期无效） | 无 npm 版本 | 补 CHANGELOG 并提交；工作流检出的是 tag 指向的旧提交，单纯重跑旧任务不会读取新修改，需确认后重打 tag 或发布新版本 |
 | `publish-npm` 红（`E404 ... PUT https://registry.npmjs.org/dsh-tool-manager`） | Release 已存在、npm 没有 | 404 是「没认证上」，不是「包不存在」：token 已失效，或 trusted publisher 没配对。按上面的 OIDC 前置条件配好后 `gh run rerun <run-id> --failed` |
 | `publish-npm` 红（其它原因） | Release 已存在、npm 没有 | `gh run rerun <run-id> --failed` 重跑即可，**不需要**重打 tag |
 
