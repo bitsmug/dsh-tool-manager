@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
 			".tm_stats{display:flex;flex-wrap:nowrap;gap:0;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.13))}.tm_stat{flex:1 1 0;min-width:0;padding:4px 8px}.tm_stat+.tm_stat{border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.15))}.tm_stat_value{font-size:14px;font-weight:700;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm_stat_label{margin-top:2px;font-size:10px;line-height:1.3;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:560px){.tm_stats{flex-wrap:wrap}.tm_stat{flex:1 1 30%}.tm_head{flex-direction:column;align-items:stretch}.tm_head>.tm_row{justify-content:flex-end}.tm_preset_picker .tm_select_wrap{flex:1 1 220px}.tm_preset_picker .tm_preset_select{min-width:0;width:100%}}",
 			".tm_token{display:inline-flex;align-items:center;margin-left:6px;padding:1px 6px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:999px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.09));font:600 10px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;vertical-align:middle}.tm_tool>.tm_token{margin-left:auto;flex:0 0 auto}.tm_stat_extra{margin-top:1px;font-size:9.5px;line-height:1.3;color:var(--dsw-alias-label-secondary,#9097a4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
 			".tm_help{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:50%;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.08));color:var(--dsw-alias-label-secondary,#9097a4);font:700 10px/1 ui-sans-serif,system-ui,sans-serif;cursor:help;vertical-align:middle;outline:none}.tm_help:hover,.tm_help:focus-visible{border-color:#7c8cff;color:#9da8ff}.tm_help::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);width:min(520px,calc(100vw - 48px));max-width:none;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:9px;background:var(--dsw-alias-bg-base,#17191d);box-shadow:0 14px 40px rgba(0,0,0,.35);color:var(--dsw-alias-label-primary,#e7e9ed);font:400 12px/1.65 ui-sans-serif,system-ui,sans-serif;white-space:pre-line;text-align:left;opacity:0;visibility:hidden;pointer-events:none;z-index:30;transition:opacity .12s ease}.tm_help:hover::after,.tm_help:focus-visible::after{opacity:1;visibility:visible}",
-			".tm_badge{display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:700;line-height:1.35;letter-spacing:.02em;vertical-align:middle;color:#fff}.tm_badge.off{background:#b42318;border-color:#d92d20;color:#fff}.tm_badge.cold{background:#4338ca;border-color:#6366f1;color:#fff}.tm_badge.live{background:#15803d;border-color:#22c55e;color:#fff}.tm_badge.ptc{background:#6d28d9;border-color:#a78bfa;color:#fff}.tm_badge.native{background:#334155;border-color:#64748b;color:#fff}",
+			".tm_badge{display:inline-block;margin-left:6px;padding:2px 7px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:700;line-height:1.35;letter-spacing:.02em;vertical-align:middle;color:#fff}.tm_badge.off{background:#b42318;border-color:#d92d20;color:#fff}.tm_badge.cold{background:#4338ca;border-color:#6366f1;color:#fff}.tm_badge.live{background:#15803d;border-color:#22c55e;color:#fff}.tm_badge.ptc{background:#6d28d9;border-color:#a78bfa;color:#fff}.tm_badge.native{background:#334155;border-color:#64748b;color:#fff}.tm_badge.recent{background:#92400e;border-color:#b45309;color:#fff}",
 			".tm_group{border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.13))}.tm_group:last-child{border-bottom:0}",
 			".tm_group_bar{display:flex;align-items:center;gap:8px;padding:11px 14px}.tm_group_mode{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:999px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.08));color:inherit;padding:3px 8px;font:inherit;font-size:11px;cursor:pointer}.tm_group_mode.always{color:#22c55e;border-color:#22c55e;background:rgba(34,197,94,.12)}.tm_group_mode.ondemand{color:#818cf8;border-color:#6366f1;background:rgba(99,102,241,.12)}.tm_group_mode.off{color:#f87171;border-color:#ef4444;background:rgba(239,68,68,.12)}.tm_group_mode option{background:var(--dsw-alias-bg-base,#17191d);color:var(--dsw-alias-label-primary,#e7e9ed)}.tm_group_mode option[value=always]{color:#22c55e}.tm_group_mode option[value=ondemand]{color:#818cf8}.tm_group_mode option[value=off]{color:#f87171}",
 			".tm_chevron{appearance:none;border:0;background:transparent;color:inherit;width:28px;height:28px;border-radius:7px;cursor:pointer;font:16px/1 inherit;flex:0 0 auto}.tm_chevron:hover{background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.1))}",
@@ -101,15 +101,20 @@ window.__ModuleLoader__.load({
 				if (!next || next.broken || !Array.isArray(next.tools) || !next.tools.every((tool) => tool && typeof tool.name === "string")) return preset;
 				const merged = { ...preset, tools: sameCatalogTools(preset.tools, next.tools) ? preset.tools : next.tools,
 					...(Number.isSafeInteger(next.liveSessionCount) && next.liveSessionCount >= 0 ? { liveSessionCount: next.liveSessionCount } : {}),
+					...(typeof next.recentSessionTruncated === "boolean" ? { recentSessionTruncated: next.recentSessionTruncated } : {}),
 					...(["ok", "unavailable", "failed"].includes(next.catalogProbeStatus) ? { catalogProbeStatus: next.catalogProbeStatus } : {}),
 					...(next.transport === "native" || next.transport === "ptc" ? { transport: next.transport } : {}),
 					...(typeof next.constantTokens === "number" && Number.isFinite(next.constantTokens) ? { constantTokens: next.constantTokens } : {}),
 				};
-				if (next.liveSessionCount > 0 && !next.catalogProbeStatus) delete merged.catalogProbeStatus;
+				if (["ok", "unavailable", "failed"].includes(next.catalogProbeStatus)) {
+					if (typeof next.catalogProbeError === "string" && next.catalogProbeError) merged.catalogProbeError = next.catalogProbeError;
+					else delete merged.catalogProbeError;
+				}
+				if (next.liveSessionCount > 0 && !next.catalogProbeStatus) { delete merged.catalogProbeStatus; delete merged.catalogProbeError; }
 				if (next.transport === "native" && next.constantTokens === undefined) delete merged.constantTokens;
 				if (merged.tools === preset.tools && merged.liveSessionCount === preset.liveSessionCount
-					&& merged.catalogProbeStatus === preset.catalogProbeStatus && merged.transport === preset.transport
-					&& merged.constantTokens === preset.constantTokens) return preset;
+					&& merged.catalogProbeStatus === preset.catalogProbeStatus && merged.catalogProbeError === preset.catalogProbeError && merged.transport === preset.transport
+					&& merged.constantTokens === preset.constantTokens && merged.recentSessionTruncated === preset.recentSessionTruncated) return preset;
 				changed = true;
 				return merged;
 			});
@@ -457,18 +462,23 @@ window.__ModuleLoader__.load({
 			return (group.patterns || []).some((name) => name.includes("*") || !eligible.has(name))
 				|| (group.disabled || []).some((name) => !eligible.has(name) || !(group.patterns || []).includes(name));
 		}
+		function hasRecentTools(preset) {
+			return (preset.tools || []).some((tool) => tool.source === "recent");
+		}
 		function catalogProbeNotice(preset) {
 			const messages = {
-				unavailable: "冷预设内部探测不可用；目录可能不完整。",
-				failed: "冷预设内部探测失败；目录可能不完整。",
+				unavailable: hasRecentTools(preset) ? "内部探测不可用；已保留近期观察，但不保证当前可用，目录可能不完整。" : "内部探测不可用；目录可能不完整。",
+				failed: "内部探测失败；目录可能不完整。",
 			};
-			return Object.prototype.hasOwnProperty.call(messages, preset.catalogProbeStatus) ? messages[preset.catalogProbeStatus] : null;
+			if (!Object.prototype.hasOwnProperty.call(messages, preset.catalogProbeStatus)) return null;
+			return messages[preset.catalogProbeStatus] + (preset.catalogProbeError ? " 原因：" + preset.catalogProbeError : "");
 		}
 		function groupMemberLabel(toolName, groupName, loading, disabled) {
 			const mode = loading === "always" ? "常驻" : loading === "off" ? "关闭" : "按需";
 			return toolName + "，" + groupName + "，" + mode + "组" + (disabled && loading !== "off" ? "，已关闭" : "");
 		}
 		function toolSourceBadge(tool) {
+			if (tool.source === "recent") return h("span", { className: "tm_badge recent" }, "近期");
 			if (tool.source === "probe") return h("span", { className: "tm_badge cold", role: "note", "aria-label": "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。", title: "探测工具：仅在内部探测会话中观察到，不保证实际会话可用。" }, "探测工具");
 			return tool.source === "session"
 				? h("span", { className: "tm_badge ptc", role: "note", "aria-label": "会话工具：至少一个活跃会话具有此工具，其他会话不一定可用。", title: "至少一个活跃会话具有此工具，其他会话不一定可用。" }, "会话工具")
@@ -2373,7 +2383,8 @@ window.__ModuleLoader__.load({
 						h("div", null,
 							h("b", null, "工具目录", h("span", { className: "tm_help", tabIndex: 0, "aria-label": "工具目录说明", "data-tip": toolCatalogHelp(mcpMode) }, "?")),
 							(preset.tools || []).some((tool) => tool.source === "session") ? h("span", { className: "tm_muted", style: { marginLeft: "8px" } }, "会话工具可能因会话而异") : null,
-							preset.catalogProbeStatus === "ok" ? h("span", { className: "tm_muted", style: { marginLeft: "8px", position: "relative" } }, "内部探测 · 仅供参考", h("span", { className: "tm_help", tabIndex: 0, "aria-label": "内部探测结果依赖内部会话环境，不保证实际会话可用。", "data-tip": "当前没有活跃会话；探测结果依赖内部会话环境，不保证实际会话可用。" }, "?")) : null,
+							hasRecentTools(preset) ? h("span", { className: "tm_muted", style: { marginLeft: "8px" } }, "近期工具可能已不可用") : null,
+							preset.catalogProbeStatus === "ok" ? h("span", { className: "tm_muted", style: { marginLeft: "8px", position: "relative" } }, "内部探测 · 仅供参考", h("span", { className: "tm_help", tabIndex: 0, "aria-label": "内部探测结果依赖内部会话环境，不保证实际会话可用。", "data-tip": "探测结果依赖内部会话环境，不保证实际会话可用。" }, "?")) : null,
 						),
 						h("div", { className: "tm_row" },
 							h("button", { className: "tm_btn", onClick: startAutoGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "用" + generationLabel + "对未分组且未关闭的工具进行聚类" : "没有可自动分组的工具" }, autoGrouping ? "自动分组中…" : "自动分组"),
@@ -2413,6 +2424,7 @@ window.__ModuleLoader__.load({
 					preset.liveSessionCount === 0 && !preset.catalogProbeStatus
 						? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, "暂无活跃会话，工具目录可能不完整。") : null,
 					catalogProbeNotice(preset) ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, catalogProbeNotice(preset)) : null,
+					preset.recentSessionTruncated === true ? h("div", { className: "tm_notice", style: { margin: "0 14px 10px" } }, "近期会话观察可能不完整。") : null,
 					h("div", { className: "tm_row", style: { padding: "10px 14px" } },
 						h("input", { className: "tm_input", value: query, placeholder: "搜索工具名、描述或组名", onChange: (e) => setQuery(e.target.value) }),
 						h("div", { className: "tm_filters" },

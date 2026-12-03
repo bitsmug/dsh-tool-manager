@@ -51,6 +51,11 @@ test('source badge identifies only session extras and explains observation scope
   assert.equal(probe.children[0], '探测工具');
   assert.match(probe.props.title, /内部探测会话/);
   assert.match(probe.props.title, /不保证实际会话可用/);
+  const recent = toolSourceBadge({source:'recent'});
+  assert.equal(recent.children[0], '近期');
+  assert.match(recent.props.className, /recent/);
+  assert.match(source, /hasRecentTools\(preset\) \? h\("span"[^\n]+近期工具可能已不可用/);
+  assert.match(source, /preset\.recentSessionTruncated === true \? h\("div"[^\n]+近期会话观察可能不完整/);
 });
 
 test('group member accessibility labels include inherited and individual status', () => {
@@ -70,7 +75,10 @@ test('probe status notices are conditional and distinguish outcomes', () => {
   assert.equal(catalogProbeNotice({catalogProbeStatus:'unknown'}), null);
   assert.equal(catalogProbeNotice({catalogProbeStatus:'ok'}), null);
   assert.match(catalogProbeNotice({catalogProbeStatus:'unavailable'}), /不可用/);
+  assert.match(catalogProbeNotice({catalogProbeStatus:'unavailable', tools:[{source:'recent'}]}), /已保留近期观察.*不保证当前可用/);
+  assert.doesNotMatch(catalogProbeNotice({catalogProbeStatus:'unavailable', tools:[{source:'session'}]}), /近期观察/);
   assert.match(catalogProbeNotice({catalogProbeStatus:'failed'}), /失败/);
+  assert.match(catalogProbeNotice({catalogProbeStatus:'failed',catalogProbeError:'factory missing'}), /原因：factory missing/);
 });
 
 test('catalog refresh merges probe metadata without overwriting drafts or missing fields', () => {
@@ -86,5 +94,9 @@ test('catalog refresh merges probe metadata without overwriting drafts or missin
   assert.equal(refresh({}).presets[0].catalogProbeStatus, 'ok');
   assert.equal(refresh({catalogProbeStatus:'invalid'}).presets[0].catalogProbeStatus, 'ok');
   assert.equal(refresh({liveSessionCount: 1}).presets[0].catalogProbeStatus, undefined, 'a live session supersedes a cold probe status');
+  const failure = refresh({catalogProbeStatus:'failed', catalogProbeError:'factory missing'});
+  assert.equal(failure.presets[0].catalogProbeError, 'factory missing');
+  const recovered = mergeLiveCatalog(failure,{presets:[{id:'a',tools:[{name:'new',source:'probe'}],catalogProbeStatus:'ok'}]});
+  assert.equal(recovered.presets[0].catalogProbeError, undefined);
   assert.equal(mergeLiveCatalog(current, {presets:[{id:'a', broken:true, tools:[], catalogProbeStatus:'failed'}]}).presets[0], current.presets[0]);
 });

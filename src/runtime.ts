@@ -6,7 +6,7 @@ import type {
   ToolRuntimeLike,
   ToolSchemaLike,
 } from "./dsh.js";
-import { presetForAgent, resolvePresets } from "./dsh.js";
+import { presetForAgent, resolvePresets, serviceIdentity } from "./dsh.js";
 import {
   applyCatalogDecision,
   catalogEntriesFromGroups,
@@ -21,7 +21,7 @@ import {
   groupLookup,
   type McpGroupLookupResult,
 } from "./mcp-mode.js";
-import { PresetBindingRepair, type RepairAgentDiagnostics, type RepairDiagnostics } from "./preset-repair.js";
+import { PresetBindingRepair, registryOwnsAgentBinding, type RepairAgentDiagnostics, type RepairDiagnostics } from "./preset-repair.js";
 import type { UserNoticeInput } from "./notices.js";
 import { PromptToolAffinity } from "./prompt-affinity.js";
 import {
@@ -72,6 +72,10 @@ interface AgentState {
   bindingNotice?: boolean;
   baseline: string[];
   baselineSchemas: ToolSchemaLike[];
+  /** The preset the baseline came from, separate from later mode switches. */
+  baselinePreset?: string;
+  /** Registry identity that actually owns the Agent's current binding. */
+  baselineOwner?: AgentPresetsLike;
   restriction?: () => void;
   guard?: () => void;
   assemblyFilter?: () => void;
@@ -85,10 +89,23 @@ interface AgentState {
   workspaceReset?: boolean;
 }
 
+const RECENT_SESSION_LIMIT = 5;
+const RECENT_SCHEMA_LIMIT = 512;
+const RECENT_BYTES_LIMIT = 256 * 1024;
+const RECENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface RecentSessionSnapshot {
+  id: string;
+  at: number;
+  schemas: ToolSchemaLike[];
+  truncated: boolean;
+}
+
 export class ToolPolicyRuntime {
   private settings: ToolManagerSettings;
   private readonly states = new Map<AgentLike, AgentState>();
   private readonly observedSchemas = new Map<string, Map<string, ToolSchemaLike>>();
+  private readonly recentSessions = new Map<string, RecentSessionSnapshot[]>();
   /** Re-attaches Sessions to a registry instance that replaced their own. */
   private readonly repairs: PresetBindingRepair;
   /** Sessions whose re-attach already failed once, so the log stays readable. */
@@ -122,7 +139,7 @@ export class ToolPolicyRuntime {
   private restoreLegacySdkFilter?: () => void;
   private restoreWorkspaceAssembly?: () => void;
   /** The registry instance the observed schemas belong to. */
-  private presetsInstance?: AgentPresetsLike;
+  private presetsInstance?: unknown;
   private workspacePolicies?: WorkspacePolicyProvider;
   private readonly workspaceInitializations = new Map<AgentLike, Promise<void>>();
 
@@ -298,6 +315,8 @@ export class ToolPolicyRuntime {
       agent,
       baseline,
       baselineSchemas,
+      baselinePreset: this.presetId(agent),
+      baselineOwner: this.boundRegistryIdentity(agent),
       exposures,
       exposureScanSeq: agent.session?.seq ?? 0,
       workspacePolicySignature: workspacePolicySignature(policy),
@@ -312,16 +331,39 @@ export class ToolPolicyRuntime {
     this.workspacePolicies?.release(agent);
     const state = this.states.get(agent);
     if (!state) return;
-    this.states.delete(agent);
     this.mutating = true;
     try {
       state.restriction?.();
+      state.restriction = undefined;
+      // A tools/change refresh may still be queued. Read the unmasked scope
+      // once before the Agent disappears, preserving the last stable baseline
+      // as well in case teardown has already removed scoped registrations.
+      let current: ToolSchemaLike[] | undefined;
+      try { if (agent.ctx.get("tools")) current = this.inheritedSchemas(agent); } catch { /* use the last stable baseline */ }
+      const preset = this.presetId(agent) ?? this.repairs.boundPreset(agent);
+      const samePreset = preset !== undefined && preset === state.baselinePreset;
+      const latest = new Map((samePreset ? state.baselineSchemas : []).map((schema) => [schema.name, schema]));
+      for (const schema of current ?? []) latest.set(schema.name, schema);
+      // Never attribute an older preset's baseline to a newly selected preset.
+      if (samePreset || current) this.snapshotRecentSession(state, preset, [...latest.values()], this.refreshQueued && !current);
       state.guard?.();
       state.assemblyFilter?.();
     } finally {
+      this.states.delete(agent);
       this.mutating = false;
     }
     if (this.syncMcpTools()) this.refreshAllBaselines();
+  }
+
+  /** Identify the registry actually bound to this Agent, not merely the latest provider. */
+  private boundRegistryIdentity(agent: AgentLike): AgentPresetsLike | undefined {
+    const presets = resolvePresets(this.presets);
+    if (!presets) return undefined;
+    try {
+      const owned = registryOwnsAgentBinding(presets, agent);
+      if (owned === false) return undefined;
+      return presets.composedPreset(agent.ctx) === undefined ? undefined : serviceIdentity(presets);
+    } catch { return undefined; }
   }
 
   private presetId(agent: AgentLike): string | undefined {
@@ -349,7 +391,7 @@ export class ToolPolicyRuntime {
     }
     // No live instance at all: keep the preset this Agent was last seen on
     // rather than dropping its policy.
-    return this.states.get(agent)?.preset;
+    return this.states.get(agent)?.preset ?? this.repairs.boundPreset(agent);
   }
 
   /** The preset a Session runs, per the Session log, when the live registry has no binding. */
@@ -361,7 +403,8 @@ export class ToolPolicyRuntime {
   private lostBinding(state: AgentState): boolean {
     const presets = resolvePresets(this.presets);
     if (presets === undefined) return false;
-    if (presets.composedPreset(state.agent.ctx) !== undefined) return false;
+    const owned = registryOwnsAgentBinding(presets, state.agent);
+    if (owned === true || (owned === undefined && presets.composedPreset(state.agent.ctx) !== undefined)) return false;
     // The Session projection belongs to the instance that was replaced and is
     // rebuilt lazily, so on the first step after a reload it can still be empty.
     // The binding the Agent lost names the preset either way.
@@ -378,9 +421,11 @@ export class ToolPolicyRuntime {
    * the retired instance would describe tools no live preset owns.
    */
   private retain(presets: AgentPresetsLike): void {
-    if (this.presetsInstance === presets) return;
-    this.presetsInstance = presets;
+    const identity = serviceIdentity(presets);
+    if (this.presetsInstance === identity) return;
+    this.presetsInstance = identity;
     this.observedSchemas.clear();
+    this.recentSessions.clear();
   }
 
   private policy(agent: AgentLike): PresetToolPolicy {
@@ -418,12 +463,82 @@ export class ToolPolicyRuntime {
     return [...(this.observedSchemas.get(presetId)?.values() ?? [])];
   }
 
-  /** Number of tracked live Sessions contributing to one Preset's catalog. */
+  private pruneRecentSessions(): void {
+    const now = Date.now();
+    for (const [preset, snapshots] of this.recentSessions) {
+      const fresh = snapshots.filter((snapshot) => now - snapshot.at < RECENT_TTL_MS);
+      if (fresh.length) this.recentSessions.set(preset, fresh);
+      else this.recentSessions.delete(preset);
+    }
+  }
+
+  private snapshotRecentSession(state: AgentState, preset: string | undefined, captured: readonly ToolSchemaLike[], incomplete: boolean): void {
+    const id = state.agent.id;
+    if (!id || !preset || isToolManagerProbeSession(id)) return;
+    const presets = resolvePresets(this.presets);
+    if (!presets || !state.baselineOwner || state.baselineOwner !== serviceIdentity(presets)) return;
+    this.pruneRecentSessions();
+    const schemas: ToolSchemaLike[] = [];
+    let bytes = 2; // JSON array brackets
+    let truncated = incomplete;
+    for (const schema of captured) {
+      if (schemas.length >= RECENT_SCHEMA_LIMIT) { truncated = true; break; }
+      try {
+        const json = JSON.stringify(schema);
+        if (json === undefined) { truncated = true; continue; }
+        const size = Buffer.byteLength(json, "utf8") + (schemas.length ? 1 : 0);
+        if (bytes + size > RECENT_BYTES_LIMIT) { truncated = true; continue; }
+        schemas.push(JSON.parse(json) as ToolSchemaLike);
+        bytes += size;
+      } catch {
+        truncated = true;
+      }
+    }
+    const snapshots = (this.recentSessions.get(preset) ?? []).filter((item) => item.id !== id);
+    snapshots.unshift({ id, at: Date.now(), schemas, truncated });
+    this.recentSessions.set(preset, snapshots.slice(0, RECENT_SESSION_LIMIT));
+  }
+
+  private recentSnapshotsFor(presetId: string): RecentSessionSnapshot[] {
+    const presets = resolvePresets(this.presets);
+    if (presets !== undefined) this.retain(presets);
+    this.pruneRecentSessions();
+    return this.recentSessions.get(presetId) ?? [];
+  }
+
+  /** Historical schemas only: never substitute these for a live Agent baseline. */
+  recentSessionSchemasFor(presetId: string): ToolSchemaLike[] {
+    const schemas = new Map<string, ToolSchemaLike>();
+    for (const snapshot of this.recentSnapshotsFor(presetId)) {
+      for (const schema of snapshot.schemas) {
+        if (!schemas.has(schema.name)) schemas.set(schema.name, schema);
+      }
+    }
+    return JSON.parse(JSON.stringify([...schemas.values()])) as ToolSchemaLike[];
+  }
+
+  /** Whether a retained snapshot may be incomplete or exceeded a cache limit. */
+  recentSessionTruncatedFor(presetId: string): boolean {
+    return this.recentSnapshotsFor(presetId).some((snapshot) => snapshot.truncated);
+  }
+
+  /** Number of tracked real live Sessions, including ones awaiting repair. */
   liveSessionCountFor(presetId: string): number {
     let count = 0;
     for (const state of this.states.values()) {
       if (isToolManagerProbeSession(state.agent.id)) continue;
       if ((this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent)) === presetId) count++;
+    }
+    return count;
+  }
+
+  /** Only a settled, bound live baseline can replace an independent probe. */
+  catalogSessionCountFor(presetId: string): number {
+    let count = 0;
+    for (const state of this.states.values()) {
+      if (isToolManagerProbeSession(state.agent.id)) continue;
+      const actualPreset = this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent);
+      if (actualPreset === presetId && state.baselinePreset === actualPreset && !this.lostBinding(state)) count++;
     }
     return count;
   }
@@ -437,7 +552,7 @@ export class ToolPolicyRuntime {
       // settings catalog does not drop a session that is still running it.
       if (isToolManagerProbeSession(state.agent.id)) continue;
       const actualPreset = this.presetId(state.agent) ?? this.repairs.boundPreset(state.agent);
-      if (actualPreset !== presetId) continue;
+      if (actualPreset !== presetId || state.baselinePreset !== actualPreset) continue;
       for (const schema of state.baselineSchemas) {
         // Same-named registrations may differ by Session. Keep the first live
         // observation instead of presenting a historical definition as current.
@@ -540,9 +655,15 @@ export class ToolPolicyRuntime {
         state.restriction = undefined;
         const nextSchemas = this.inheritedSchemas(state.agent);
         const next = nextSchemas.map((schema) => schema.name);
+        const nextPreset = this.presetId(state.agent);
+        // Recomposition can publish the new preset before per-Agent tool
+        // registrations have changed. Do not relabel an unchanged old baseline.
+        if (state.baselinePreset && nextPreset && state.baselinePreset !== nextPreset && sameNames(state.baseline, next)) continue;
         state.baselineSchemas = nextSchemas;
+        state.baselineOwner = this.boundRegistryIdentity(state.agent) ?? state.baselineOwner;
         if (!sameNames(state.baseline, next)) state.baseline = next;
         this.observe(state);
+        state.baselinePreset = this.presetId(state.agent);
       }
     } finally {
       this.mutating = false;
@@ -572,14 +693,14 @@ export class ToolPolicyRuntime {
    * @param state - the Agent whose baseline may have drifted.
    * @returns whether the baseline changed.
    */
-  private syncBaseline(state: AgentState): boolean {
+  private syncBaseline(state: AgentState, force = false): boolean {
     const scopedTools = state.agent.ctx.get<ToolRuntimeLike>("tools");
     // A missing service is a reload window, not an empty tool set.
     if (!scopedTools) return false;
     let nextSchemas: ToolSchemaLike[];
     try {
       const known = new Set(state.baseline);
-      if (scopedTools.schemas(state.agent).every((schema) => known.has(schema.name))) return false;
+      if (!force && scopedTools.schemas(state.agent).every((schema) => known.has(schema.name))) return false;
       this.mutating = true;
       try {
         state.restriction?.();
@@ -594,7 +715,9 @@ export class ToolPolicyRuntime {
     }
     state.baseline = nextSchemas.map((schema) => schema.name);
     state.baselineSchemas = nextSchemas;
+    state.baselineOwner = this.boundRegistryIdentity(state.agent) ?? state.baselineOwner;
     this.observe(state);
+    state.baselinePreset = this.presetId(state.agent);
     this.reconcile(state);
     return true;
   }
@@ -750,7 +873,9 @@ export class ToolPolicyRuntime {
     // Refresh before the catalog decision: a tool registered after this Agent's
     // snapshot would otherwise leave its on-demand group empty here, and the
     // model would never learn the group exists.
-    this.syncBaseline(state);
+    const actualPreset = this.presetId(agent);
+    const switched = actualPreset !== undefined && state.baselinePreset !== actualPreset && !this.lostBinding(state);
+    this.syncBaseline(state, switched);
     // Also before the catalog decision, so a reset can be explained in the very
     // message that republishes the catalog.
     this.applyCompactionPolicy(state);
@@ -832,7 +957,8 @@ export class ToolPolicyRuntime {
     const presets = resolvePresets(this.presets);
     if (presets === undefined) return;
     this.repairs.observe(presets);
-    if (presets.composedPreset(state.agent.ctx) !== undefined) return;
+    const owned = registryOwnsAgentBinding(presets, state.agent);
+    if (owned === true || (owned === undefined && presets.composedPreset(state.agent.ctx) !== undefined)) return;
     const presetId = this.declaredPreset(presets, state.agent) ?? state.preset ?? this.repairs.boundPreset(state.agent);
     let repaired = false;
     for (let attempt = 0; attempt < RELINK_ATTEMPTS && !repaired; attempt += 1) {

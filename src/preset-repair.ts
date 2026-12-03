@@ -27,7 +27,7 @@
  * feature-detected: a DSH that renames or privatizes these fields gets a
  * refused repair and one warning, never a throw.
  */
-import type { AgentLike, AgentPresetsLike } from "./dsh.js";
+import { serviceIdentity, type AgentLike, type AgentPresetsLike } from "./dsh.js";
 
 /** A preset revision as the registry retains it. */
 interface GenerationLike {
@@ -152,7 +152,12 @@ export class PresetBindingRepair {
   observe(live: AgentPresetsLike | undefined): void {
     if (live === undefined) return;
     const history = registryHistory();
-    if (history.live === live) return;
+    if (history.live && serviceIdentity(history.live) === serviceIdentity(live)) {
+      // Keep a live traced handle for calls, but never mistake a new wrapper
+      // around the same Cordis service for a registry replacement.
+      history.live = live;
+      return;
+    }
     history.retired = history.live;
     history.live = live;
   }
@@ -228,7 +233,7 @@ export class PresetBindingRepair {
     }
     // Case B: the instance was replaced. Only the retired instance still holds
     // the `ScopeParentBinding` this Agent needs, so it has to be reachable.
-    if (retired === undefined || live === retired) {
+    if (retired === undefined || serviceIdentity(live) === serviceIdentity(retired)) {
       this.note(agent, presetId, "no-retired-instance");
       return false;
     }
@@ -346,7 +351,7 @@ export class PresetBindingRepair {
     const retired = history.retired as RegistryLike | undefined;
     return {
       live: live !== undefined,
-      retired: retired !== undefined && retired !== live,
+      retired: retired !== undefined && serviceIdentity(retired) !== serviceIdentity(live),
       liveCapable: typeof live?.retain === "function" && typeof live?.collect === "function",
       retiredCapable: retired?.bindings !== undefined && typeof retired.bindings.get === "function",
       refusals: [...this.refused],
@@ -373,6 +378,17 @@ export class PresetBindingRepair {
  * Walking the whole chain and probing each symbol value against the retired
  * instance's bindings map finds it without hardcoding the symbol's identity.
  */
+/** Whether this particular registry holds the Agent's binding, when inspectable. */
+export function registryOwnsAgentBinding(presets: AgentPresetsLike, agent: AgentLike): boolean | undefined {
+  try {
+    const bindings = (presets as RegistryLike).bindings;
+    if (!bindings || typeof bindings.get !== "function") return undefined;
+    return scopeKeyOf(agent.ctx, bindings) !== undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function scopeKeyOf(ctx: unknown, bindings: BindingsLike): unknown {
   if (ctx === null || typeof ctx !== "object") return undefined;
   for (let cursor: object | null = ctx as object; cursor !== null; cursor = Object.getPrototypeOf(cursor) as object | null) {

@@ -111,3 +111,38 @@ test('root probe uses the real Agent factory and survives JSONL restoration', { 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('real Agent factory permits one fixed memory-only root probe without persistence', { skip: !install }, async () => {
+  const load = name => import(pathToFileURL(join(install, 'node_modules', '@deepseek-ai', name, 'lib', 'index.js')).href);
+  const [{ Context }, { AgentLoop }, { SessionStore }, { AgentRegistry }, { ToolRuntime }, { SystemPrompt }, { SessionProjectionRegistry }] = await Promise.all([
+    load('cordis'), load('dsh-agent-loop'), load('dsh-session'), load('dsh-agent'), load('dsh-tools'), load('dsh-system-prompt'), load('dsh-session-projection'),
+  ]);
+  const ctx = new Context();
+  const plugins = [];
+  let probe;
+  try {
+    for (const plugin of [SystemPrompt, ToolRuntime, AgentRegistry, SessionStore, SessionProjectionRegistry]) plugins.push(await ctx.plugin(plugin));
+    ctx.provide('llm', { prepareCall() { throw Error('unexpected model call'); }, stream() { throw Error('unexpected model call'); } });
+    plugins.push(await ctx.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 }));
+    assert.equal(ctx.get('sessionPersistence'), undefined);
+    ctx.on('agent/created', ({ agent }) => {
+      agent.ctx.get('tools').register({ name:'root_only', description:'root_only', parameters:{type:'object'}, output:{schema:{type:'object'},render:()=>[]}, execute:async()=>({}) });
+    });
+    let mounted;
+    const presets = { composedPreset: () => mounted, async mount(_ctx, preset) { mounted = preset; }, async recompose(_ctx, preset) { mounted = preset; } };
+    probe = new PresetSchemaProbe(ctx, presets, { sessionId: id, root: true });
+    const first = await probe.inspectCatalog('minimal');
+    assert.ok(first.some(item => item.name === 'root_only'));
+    const agent = ctx.get('agents').get(id);
+    assert.ok(agent);
+    assert.deepEqual(ctx.get('agents').roots(), [agent]);
+    assert.ok((await probe.inspectCatalog('ptc')).some(item => item.name === 'root_only'));
+    assert.equal(ctx.get('agents').get(id), agent, 'repeated inspection reuses the same live Agent');
+    await probe.dispose(); probe = undefined;
+    assert.equal(ctx.get('agents').get(id), undefined);
+    assert.equal(ctx.get('sessions').get(id), undefined);
+  } finally {
+    await probe?.dispose();
+    for (const plugin of plugins.reverse()) await plugin.dispose();
+  }
+});

@@ -123,8 +123,8 @@ export interface ToolSchemaView {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
-  /** Session-only means at least one current live Session supplies the tool. */
-  source?: "preset" | "session" | "probe";
+  /** Recent observations are historical and do not guarantee current availability. */
+  source?: "preset" | "session" | "probe" | "recent";
   /** Estimated resident tokens for this tool's schema, when supplied by a snapshot. */
   tokens?: number;
 }
@@ -185,6 +185,10 @@ export interface PresetCatalogView {
   liveSessionCount?: number;
   /** Root probe reports observation, not guaranteed coverage or authorization. */
   catalogProbeStatus?: "ok" | "unavailable" | "failed";
+  /** Bounded diagnostic reason, only when the internal probe could not complete. */
+  catalogProbeError?: string;
+  /** A retained recent Session snapshot may be incomplete or exceeded its limit. */
+  recentSessionTruncated?: boolean;
   tools: ToolSchemaView[];
   policy: PresetToolPolicy;
   groups: ResolvedGroupView[];

@@ -82,6 +82,25 @@ test('catalog metadata changes and duplicate names are not mistaken for an uncha
   assert.equal(native.presets[0].constantTokens,undefined, 'a complete native snapshot can remove obsolete PTC pricing');
 });
 
+test('recent truncation refresh handles both boolean transitions and missing fields', () => {
+  const tools = [{name:'x', source:'recent'}];
+  const policy = {disabled:['draft'], groups:[]};
+  const initial = {revision:7, presets:[{id:'a', tools, policy}]};
+  const refresh = (current, extra) => mergeLiveCatalog(current, {revision:99, presets:[{id:'a', tools, policy:{}, ...extra}]});
+  const truncated = refresh(initial, {recentSessionTruncated:true});
+  assert.equal(truncated.presets[0].recentSessionTruncated, true);
+  assert.equal(refresh(truncated, {}), truncated);
+  assert.equal(refresh(truncated, {recentSessionTruncated:null}), truncated);
+  const complete = refresh(truncated, {recentSessionTruncated:false});
+  assert.notEqual(complete, truncated);
+  assert.equal(complete.presets[0].recentSessionTruncated, false);
+  assert.equal(complete.presets[0].policy, policy);
+  assert.equal(complete.presets[0].tools, tools);
+  assert.equal(complete.revision, 7);
+  assert.equal(refresh(complete, {recentSessionTruncated:false}), complete);
+  assert.equal(refresh(complete, {recentSessionTruncated:true}).presets[0].recentSessionTruncated, true);
+});
+
 test('automatic refresh is silent while manual refresh reports progress and shares a lock', async () => {
   const progress = [], errors = [], accepted = [], lock = { current:false };
   let release, calls = 0;

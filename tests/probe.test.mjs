@@ -215,36 +215,21 @@ describe("single persistent Preset schema probe", () => {
     await h.probe.dispose();
   });
 
-  it("degrades without persistence instead of creating disposable Sessions", async () => {
-    const calls = { create: 0 };
-    const context = {
-      get(name) {
-        if (name === "agents") {
-          return {
-            list: () => [],
-            create: async () => {
-              calls.create += 1;
-              throw new Error("must not create without persistence");
-            },
-            resume: async () => {
-              throw new Error("must not resume without persistence");
-            },
-          };
-        }
-        return undefined;
-      },
-      on() {},
+  it("reuses one in-memory probe when the optional persistence service is absent", async () => {
+    let created = 0, disposed = 0, current;
+    const agent = { id: TOOL_MANAGER_ROOT_PROBE_SESSION_ID, ctx: { get: () => ({ schemas: () => [schema('team_task_list')] }) } };
+    const agents = {
+      list: () => [],
+      async create(request) { created++; assert.equal(request.sessionId, TOOL_MANAGER_ROOT_PROBE_SESSION_ID); await request.setup(agent.ctx, agent); return { agent, async dispose() { disposed++; } }; },
+      async resume() { throw Error('memory-only probe cannot resume'); },
     };
-    const presets = {
-      composedPreset: () => undefined,
-      mount: async () => {},
-      recompose: async () => {},
-    };
-    const probe = new PresetSchemaProbe(context, presets);
-
-    assert.deepEqual(await probe.inspect("standard"), []);
-    assert.equal(await probe.inspectCatalog("standard"), undefined, "catalog can distinguish unavailable from a successful empty scope");
-    assert.equal(calls.create, 0);
+    const context = { get: name => name === 'agents' ? agents : undefined, on() {} };
+    const presets = { composedPreset: () => current, async mount(_ctx, id) { current = id; }, async recompose(_ctx, id) { current = id; } };
+    const probe = new PresetSchemaProbe(context, presets, { sessionId: TOOL_MANAGER_ROOT_PROBE_SESSION_ID, root: true });
+    assert.deepEqual((await probe.inspectCatalog('standard')).map(s => s.name), ['team_task_list']);
+    assert.deepEqual((await probe.inspectCatalog('minimal')).map(s => s.name), ['team_task_list']);
+    assert.equal(created, 1);
     await probe.dispose();
+    assert.equal(disposed, 1);
   });
 });

@@ -176,6 +176,17 @@ export function resolvePresets(source: AgentPresetsSource): AgentPresetsLike | u
   return typeof source === "function" ? source() : source;
 }
 
+/** Cordis returns a fresh traced proxy on get(); compare its stable original only. */
+export function serviceIdentity<T>(service: T): T {
+  if (service === null || (typeof service !== "object" && typeof service !== "function")) return service;
+  try {
+    const original = (service as Record<PropertyKey, unknown>)[Symbol.for("cordis.original")];
+    return original !== null && (typeof original === "object" || typeof original === "function") ? original as T : service;
+  } catch {
+    return service;
+  }
+}
+
 /**
  * The preset a Session runs, according to the Session log.
  *

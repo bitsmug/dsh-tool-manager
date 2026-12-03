@@ -68,10 +68,14 @@ describe('cold preset root-probe catalog', () => {
     h.advance(); h.lists.minimal = undefined;
     await h.catalog.ensure('minimal');
     assert.equal(h.catalog.probeStatusFor('minimal'), 'unavailable');
+    assert.match(h.catalog.probeErrorFor('minimal'), /Agent 或工具服务/);
     assert.deepEqual(h.catalog.probeSchemasFor('minimal'), []);
     h.advance(); h.probe.inspectCatalog = async () => { throw Error('probe failed'); };
     await h.catalog.ensure('minimal');
     assert.equal(h.catalog.probeStatusFor('minimal'), 'failed');
+    assert.equal(h.catalog.probeErrorFor('minimal'), 'probe failed');
+    const snapshot = await buildSnapshot(h.presets, h.tools, { presets:{} }, 0, 'memory', h.catalog.liveSchemasFor, () => 0, h.catalog.probeSchemasFor, h.catalog.probeStatusFor, undefined, undefined, h.catalog.probeErrorFor);
+    assert.equal(snapshot.presets[0].catalogProbeError, 'probe failed');
     assert.deepEqual(h.catalog.probeSchemasFor('minimal'), []);
   });
 

@@ -23,6 +23,9 @@ export async function buildSnapshot(
   liveSessionCount?: (presetId: string) => number,
   probeSchemas?: (presetId: string) => readonly ToolSchemaView[],
   probeStatus?: (presetId: string) => "ok" | "unavailable" | "failed" | undefined,
+  recentSchemas?: (presetId: string) => readonly ToolSchemaView[],
+  recentTruncated?: (presetId: string) => boolean,
+  probeError?: (presetId: string) => string | undefined,
 ): Promise<ToolManagerSnapshot> {
   const compositions = await presets.compositionInventory();
   const views: PresetCatalogView[] = [];
@@ -40,16 +43,18 @@ export async function buildSnapshot(
         model = read.model;
         const observed = observedSchemas?.(composition.id) ?? [];
         const probed = probeSchemas?.(composition.id) ?? [];
+        const recent = recentSchemas?.(composition.id) ?? [];
         const standingNames = new Set(read.schemas.map((schema) => schema.name));
         const sessionNames = new Set(observed.map((schema) => schema.name));
-        const extras = mergeSchemas(probed, observed).filter((schema) => !standingNames.has(schema.name));
+        const probeNames = new Set(probed.map((schema) => schema.name));
+        const extras = mergeSchemas(recent, mergeSchemas(probed, observed)).filter((schema) => !standingNames.has(schema.name));
         schemas = mergeSchemas(read.schemas, extras)
           .filter((schema) => (
             schema.name !== DISCOVERY_TOOL_NAME
             && schema.name !== PTC_TRANSPORT_NAME
             && schema.name !== MCP_FIND_TOOL_NAME
           ))
-          .map((schema) => ({ ...projectSchema(schema), source: standingNames.has(schema.name) ? "preset" : sessionNames.has(schema.name) ? "session" : "probe" }));
+          .map((schema) => ({ ...projectSchema(schema), source: standingNames.has(schema.name) ? "preset" : sessionNames.has(schema.name) ? "session" : probeNames.has(schema.name) ? "probe" : "recent" }));
       } catch (error) {
         broken = error instanceof Error ? error.message : String(error);
       }
@@ -83,6 +88,8 @@ export async function buildSnapshot(
       ...(broken ? { broken } : {}),
       ...(liveSessionCount ? { liveSessionCount: liveSessionCount(composition.id) } : {}),
       ...(probeStatus?.(composition.id) ? { catalogProbeStatus: probeStatus(composition.id) } : {}),
+      ...(probeError?.(composition.id) ? { catalogProbeError: probeError(composition.id) } : {}),
+      ...(recentTruncated ? { recentSessionTruncated: recentTruncated(composition.id) } : {}),
       tools: toolViews,
       policy,
       groups: groupViews,

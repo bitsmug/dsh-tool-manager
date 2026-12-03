@@ -41,6 +41,7 @@ import type {
   ToolSchemaLike,
 } from "./dsh.js";
 import { resolvePresets } from "./dsh.js";
+import { registryOwnsAgentBinding } from "./preset-repair.js";
 
 /** Session events that prove a Session is no longer blank. */
 const STARTED_EVENT_TYPES = new Set(["turn/start", "step/start", "user/message", "assistant/message"]);
@@ -202,7 +203,7 @@ export class CompositionWatch {
       if (this.busy.has(agentId)) continue;
       const names = toolNames(tools, agent);
       if (names === undefined) continue;
-      const preset = presets.composedPreset(agent.ctx);
+      const preset = registryOwnsAgentBinding(presets, agent) === false ? undefined : presets.composedPreset(agent.ctx);
       const previous = this.observations.get(agentId);
       this.observations.set(agentId, { preset, names });
       if (previous === undefined) continue;
@@ -293,7 +294,7 @@ export class CompositionWatch {
     // A re-calibration composes through another preset and back; with the
     // binding gone it would throw on the first leg. The policy runtime owns
     // re-attaching a reloaded registry (and explaining when it cannot).
-    if (presets.composedPreset(agent.ctx) === undefined) return;
+    if (registryOwnsAgentBinding(presets, agent) === false || presets.composedPreset(agent.ctx) === undefined) return;
     if (!isBlankSession(agent.session)) {
       // DSH keeps the preset of a started Session fixed, so the only honest
       // move left is to name what is missing and how to get it back.
