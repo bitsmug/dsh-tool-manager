@@ -1431,6 +1431,33 @@ window.__ModuleLoader__.load({
 				});
 			}
 
+			/**
+			 * Deterministic default grouping: one group per registering plugin.
+			 *
+			 * No model request, no invented boundaries; the result goes through the
+			 * same preview/apply path so it can be reviewed before saving.
+			 */
+			function startOwnerGroup() {
+				if (autoGrouping) return;
+				const disabledNames = new Set(preset.policy.disabled || []);
+				const alreadyGrouped = groupedNames(preset);
+				const candidates = (preset.tools || []).filter((tool) => !disabledNames.has(tool.name) && !alreadyGrouped.has(tool.name));
+				if (!candidates.length) {
+					setAutoGroupError("当前没有未分组且未关闭的工具。");
+					return;
+				}
+				const selectedToolNames = candidates.map((tool) => tool.name);
+				const otherGroupNames = (preset.policy.groups || []).map((group) => group.name).filter(Boolean);
+				const signature = autoGroupSignature(selectedToolNames, otherGroupNames);
+				setAutoGrouping(true); setAutoGroupError(""); setAutoPreview(null); setAiNotice("");
+				api("/auto-group", {
+					method: "POST",
+					body: JSON.stringify({ presetId: preset.id, toolNames: selectedToolNames, otherGroupNames, groupByOwner: true }),
+				}).then((result) => {
+					setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice: "" });
+				}).catch((e) => setAutoGroupError(String(e.message || e))).finally(() => setAutoGrouping(false));
+			}
+
 			function confirmAiRequest() {
 				if (!aiConfirm) return;
 				const seconds = Number(aiConfirm.timeoutSeconds);
@@ -1472,7 +1499,23 @@ window.__ModuleLoader__.load({
 					for (const group of autoPreview.groups) {
 						const key = newKey();
 						addedKeys.push(key);
-						target.policy.groups.push({ _key: key, name: group.name, description: group.description, patterns: [...group.tools] });
+						target.policy.groups.push({
+							_key: key,
+							name: group.name,
+							description: group.description,
+							patterns: [...group.tools],
+							...(group.loading ? { loading: group.loading } : {}),
+							...(Array.isArray(group.subGroups) && group.subGroups.length > 0
+								? {
+									subGroups: group.subGroups.map((sub) => ({
+										...(sub.owner ? { owner: sub.owner } : {}),
+										name: sub.name,
+										patterns: [...(sub.tools || [])],
+										...(sub.loading ? { loading: sub.loading } : {}),
+									})),
+								}
+								: {}),
+						});
 					}
 				});
 				setExpanded((current) => {
@@ -1741,6 +1784,20 @@ window.__ModuleLoader__.load({
 									: "估算（" + unitNote + "）：组内工具 " + formatTokenAmount(estimate.schema) + " tok · 关闭时目录行 " + formatTokenAmount(estimate.catalog) + " tok · 收起净省 " + formatTokenAmount(estimate.net) + " tok/轮")
 								: null,
 						loading === "off" ? null : h("span", { className: "tm_group_count" }, members.length + " 个工具"),
+						(group.subGroups || []).map((sub) => {
+							// The page edits the policy, which carries patterns only; the live
+							// catalog is what decides how many of those patterns exist.
+							const subMembers = matchingTools(preset.tools, sub.patterns || []);
+							const subMissing = (sub.patterns || []).filter((pattern) => matchingTools(preset.tools, [pattern]).length === 0);
+							return h("span", {
+								className: "tm_badge " + (sub.loading === "always" ? "live" : "cold"),
+								key: "sub-" + sub.name,
+								role: "note",
+								title: "按插件归属分块" + (sub.owner ? "：" + sub.owner : "") + "，" + subMembers.length + " 个工具"
+									+ (sub.loading === "always" ? "（常驻）" : "（按需）")
+									+ (subMissing.length ? "；当前不可见：" + subMissing.join("、") : ""),
+							}, sub.name + "(" + subMembers.length + ")");
+						}),
 						unavailablePatterns.length ? h("span", { className: "tm_badge off", title: unavailablePatterns.join("、") }, unavailablePatterns.length + " 项当前不可见") : null,
 						h("button", { className: "tm_btn", onClick: () => openEdit(group) }, "编辑"),
 						h("button", { className: "tm_btn", onClick: () => deleteGroup(key) }, "删除"),
@@ -2388,6 +2445,7 @@ window.__ModuleLoader__.load({
 						),
 						h("div", { className: "tm_row" },
 							h("button", { className: "tm_btn", onClick: startAutoGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "用" + generationLabel + "对未分组且未关闭的工具进行聚类" : "没有可自动分组的工具" }, autoGrouping ? "自动分组中…" : "自动分组"),
+							h("button", { className: "tm_btn", onClick: startOwnerGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "按插件归属直接分组：零模型调用，一个插件一组" : "没有可自动分组的工具" }, "按归属分组"),
 							h("button", { className: "tm_btn", onClick: openCreate, disabled: autoGrouping }, "手动分组"),
 							h("button", {
 								className: "tm_btn",

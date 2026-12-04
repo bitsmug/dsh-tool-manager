@@ -11,6 +11,26 @@
 - 修复 Cordis 同一服务的代理身份变化导致冷预设探测成功却显示不可用，以及探针反复重建的问题。
 - 无持久化服务时支持内存探测；保留有界的近期真实会话工具观察，并在探测失败时显示原因。
 
+## [2.1.0] - 2026-12-04
+
+### Added
+
+- **分组哲学落地（三个正交轴）**：组 = 意图，归属 = 独立属性，频次 = loading。
+  - `groups[].subGroups[]`：按插件归属分块，可单独命名与设档；成员必须属于本组。
+  - `groups[].overrides[]`：单工具级 `loading`（`match` 支持 `*`），优先级最高；`off` 归一化时折进 `disabled`。
+  - 解析顺序：override > sub_group > group；声明子组时省略 `loading` 按需（不继承组的常驻）。
+  - `tool_list({ group, sub_group })`：只打开一个子组；目录消息列出子组，设置页组行显示子组徽标。
+- **归属轴**：`prompt-affinity` 新增 `owners()` / `ownerOf()`（从 Cordis fiber 的注册身份恢复，不维护包名表）。
+- **按归属分组**：`POST /tool-manager/api/auto-group` 支持 `groupByOwner: true`，零模型调用、一个插件一组；设置页新增「按归属分组」按钮。
+- 自动分组提示词改为"先按归属分块，模型只做合并/命名/分档"，解析器校验块不越界、不重复。
+- `policy.singletonGroups()`：< 2 成员的组/子组提示（是否值得打开）。
+- `tests/subgroups.test.mjs`：解析矩阵、目录、按归属分组与解析器校验。
+
+### Notes
+
+- `keepAfterCompaction`、mcp 模式与既有 API 行为未改动。
+- 子组打开状态目前**不参与会话日志重放**：重启后按组打开的状态会恢复，子组打开需要重新 `tool_list`。
+
 ## [2.0.0] - 2026-12-04
 
 ### Changed

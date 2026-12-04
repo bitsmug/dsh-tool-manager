@@ -149,6 +149,21 @@ Agent loop 在 `preStep()` 中**先** `systemPrompt.assemble()`，**再**跑 `ag
 
 无法自动修复的部分属于 DSH 侧：`agent-preset-registry` 若能在配置热更新时复用实例/`definitions`，或提供"重新绑定 Agent"的公开路径，就不会有这一段。
 
+## 2.7 分组哲学：三个正交轴
+
+| 轴 | 决定 | 不是 |
+|---|---|---|
+| 意图 | 组（名字/描述/成员） | 不是归属容器 |
+| 归属（插件 entry） | 默认分组、子组、UI 聚合、token 归因 | 不是容器，不限制成员 |
+| 频次 | 成员的 loading（always/ondemand/off） | 不是归属或意图的推论 |
+
+解析顺序（唯一权威，`policy.memberLoading`）：`preset.disabled` → 单工具 `overrides` → `subGroups.loading` → 组 `loading` → 默认 `ondemand`；未分组工具默认 `always`。可见性：`off` 永不可见；`always` 始终声明；`ondemand` 在组或其子组被 `tool_list` 打开后声明。
+
+设计约束：
+- **曝光单调**：子组/成员级档位只提供更细的"打开"粒度，不新增任何"关闭/收回"杠杆（`keepAfterCompaction` 属另一功能，未改动）。
+- **归属是属性**：运行期从 Cordis fiber 恢复（`prompt-affinity.owners()`），只喂分组与展示，不参与可见性判定。
+- **组的经济性**：成员 < 2 的组/子组不值得存在（`policy.singletonGroups()` 供页面提示）。
+
 ## 3. 推荐架构
 
 ```text

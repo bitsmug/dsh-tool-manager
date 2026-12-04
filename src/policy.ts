@@ -7,7 +7,10 @@ import {
   type PresetOrphans,
   type PresetToolPolicy,
   type ResolvedGroupView,
+  type ResolvedSubGroupView,
   type ToolGroupPolicy,
+  type ToolLoadingOverride,
+  type ToolSubGroupPolicy,
   type ToolListGroupView,
   type ToolManagerSettings,
 } from "./types.js";
@@ -94,14 +97,24 @@ export function normalizePresetPolicy(value: unknown): PresetToolPolicy {
     const description = groupDescriptionOf(group);
     const patterns = uniqueStrings(group?.patterns);
     const loading = groupLoadingOf(group?.loading);
-    const groupDisabled = uniqueStrings(group?.disabled)
-      .filter((tool) => matchesAnyPattern(tool, patterns));
+    const subGroups = normalizeSubGroups(group?.subGroups, patterns);
+    const overrides = normalizeOverrides(group?.overrides, patterns, subGroups);
+    const offMatches = overrides
+      .filter((entry) => entry.loading === "off" && !entry.match.includes("*"))
+      .map((entry) => entry.match);
+    const groupDisabled = [...new Set([
+      ...uniqueStrings(group?.disabled).filter((tool) => matchesAnyPattern(tool, patterns)),
+      ...offMatches,
+    ])];
+    const keptOverrides = overrides.filter((entry) => entry.loading !== "off");
     groups.push({
       name,
       ...(description ? { description } : {}),
       patterns,
       ...(loading === undefined ? {} : { loading }),
       ...(groupDisabled.length === 0 ? {} : { disabled: groupDisabled }),
+      ...(subGroups.length === 0 ? {} : { subGroups }),
+      ...(keptOverrides.length === 0 ? {} : { overrides: keptOverrides }),
     });
   }
 
@@ -150,14 +163,27 @@ export function resolveGroups(
   policy: PresetToolPolicy,
   toolNames: readonly string[],
 ): ResolvedGroupView[] {
-  return policy.groups.map((group) => ({
-    name: group.name,
-    ...(group.description ? { description: group.description } : {}),
-    patterns: [...group.patterns],
-    loading: group.loading ?? "ondemand",
-    disabled: Array.isArray(group.disabled) ? [...group.disabled] : [],
-    tools: toolNames.filter((name) => isGroupableTool(name) && matchesAnyPattern(name, group.patterns)),
-  }));
+  return policy.groups.map((group) => {
+    const tools = toolNames.filter((name) => isGroupableTool(name) && matchesAnyPattern(name, group.patterns));
+    const subGroups: ResolvedSubGroupView[] = (group.subGroups ?? []).map((sub) => ({
+      ...(sub.owner === undefined ? {} : { owner: sub.owner }),
+      name: sub.name,
+      patterns: [...sub.patterns],
+      tools: tools.filter((name) => matchesAnyPattern(name, sub.patterns)),
+      loading: sub.loading ?? "ondemand",
+    }));
+    const overrides = (group.overrides ?? []).map((entry) => ({ ...entry }));
+    return {
+      name: group.name,
+      ...(group.description ? { description: group.description } : {}),
+      patterns: [...group.patterns],
+      loading: group.loading ?? "ondemand",
+      disabled: Array.isArray(group.disabled) ? [...group.disabled] : [],
+      tools,
+      ...(subGroups.length === 0 ? {} : { subGroups }),
+      ...(overrides.length === 0 ? {} : { overrides }),
+    };
+  });
 }
 
 export interface GroupConflict {
@@ -193,7 +219,15 @@ export function resolveActiveGroups(
     // ownership must not let a later group resurrect a group-disabled tool.
     for (const name of group.tools) claimed.add(name);
     if (tools.length === 0) continue;
-    active.push({ ...group, tools });
+    active.push({
+      ...group,
+      tools,
+      ...(group.subGroups === undefined ? {} : {
+        subGroups: group.subGroups
+          .map((sub) => ({ ...sub, tools: sub.tools.filter((name) => tools.includes(name)) }))
+          .filter((sub) => sub.tools.length > 0),
+      }),
+    });
   }
   return active;
 }
@@ -203,7 +237,38 @@ export function resolveOnDemandGroups(
   policy: PresetToolPolicy,
   toolNames: readonly string[],
 ): ResolvedGroupView[] {
-  return resolveActiveGroups(policy, toolNames).filter((group) => group.loading === "ondemand");
+  return resolveActiveGroups(policy, toolNames).filter((group) => {
+    if (group.loading === "off") return false;
+    if (group.loading === "ondemand") return true;
+    // An "always" group can still hold an on-demand sub-group.
+    return (group.subGroups ?? []).some((sub) => sub.loading === "ondemand");
+  });
+}
+
+/**
+ * Groups or sub-groups that would cost more to open than they save.
+ *
+ * Opening costs a round trip plus a catalog line; hiding one member saves one
+ * schema per request. Below two members the trade is negative, so the settings
+ * page can suggest merging or dissolving it.
+ */
+export function singletonGroups(
+  policy: PresetToolPolicy,
+  toolNames: readonly string[],
+): string[] {
+  const out: string[] = [];
+  for (const group of resolveActiveGroups(policy, toolNames)) {
+    if (group.loading === "off") continue;
+    const groupDisabled = new Set(group.disabled);
+    const enabled = group.tools.filter((name) => !groupDisabled.has(name));
+    if (enabled.length === 1) out.push(group.name);
+    for (const sub of group.subGroups ?? []) {
+      if (sub.loading === "off") continue;
+      const members = sub.tools.filter((name) => !groupDisabled.has(name));
+      if (members.length === 1) out.push(`${group.name} / ${sub.name}`);
+    }
+  }
+  return out;
 }
 
 export function groupPolicyIssues(
@@ -265,7 +330,11 @@ export function hiddenTools(
     }
     const owner = owners.get(name);
     if (owner === undefined) continue;
-    if (owner.loading !== "always" || owner.disabled.includes(name)) hidden.add(name);
+    if ((owner.disabled ?? []).includes(name)) {
+      hidden.add(name);
+      continue;
+    }
+    if (memberLoading(owner, name) !== "always") hidden.add(name);
   }
   return hidden;
 }
@@ -274,11 +343,12 @@ export function hiddenTools(
 function groupOwners(
   policy: PresetToolPolicy,
   toolNames: readonly string[],
-): Map<string, ResolvedGroupView> {
-  const owners = new Map<string, ResolvedGroupView>();
-  for (const group of resolveGroups(policy, toolNames)) {
-    for (const name of group.tools) {
-      if (!owners.has(name)) owners.set(name, group);
+): Map<string, ToolGroupPolicy> {
+  const owners = new Map<string, ToolGroupPolicy>();
+  for (const group of policy.groups) {
+    for (const name of toolNames) {
+      if (owners.has(name) || !isGroupableTool(name)) continue;
+      if (matchesAnyPattern(name, group.patterns)) owners.set(name, group);
     }
   }
   return owners;
@@ -309,15 +379,21 @@ export function denyNames(
     }
     const owner = owners.get(name);
     if (owner === undefined) continue;
-    const groupDisabled = owner.disabled.includes(name);
-    if (owner.loading === "always") {
-      if (groupDisabled) hidden.add(name);
+    if ((owner.disabled ?? []).includes(name)) {
+      hidden.add(name);
       continue;
     }
-    // `off` groups never load; `ondemand` groups load only after opening.
-    if (owner.loading === "off" || !open.has(owner.name.toLowerCase()) || groupDisabled) {
+    // Fine-grained loading: member override > sub-group > group.
+    const level = memberLoading(owner, name);
+    if (level === "off") {
       hidden.add(name);
+      continue;
     }
+    if (level === "always") continue;
+    if (open.has(groupOpenKey(owner.name))) continue;
+    const sub = subGroupFor(owner, name);
+    if (sub !== undefined && open.has(subGroupOpenKey(owner.name, sub.name))) continue;
+    hidden.add(name);
   }
 
   hidden.delete(PTC_TRANSPORT_NAME);
@@ -349,11 +425,19 @@ function mcpDenyNames(
     }
     const owner = owners.get(name);
     if (owner === undefined) continue;
-    if (owner.loading === "off" || owner.disabled.includes(name)) {
+    if ((owner.disabled ?? []).includes(name)) {
       hidden.push(name);
       continue;
     }
-    if (owner.loading === "ondemand" && !open.has(name.toLowerCase())) hidden.push(name);
+    // mcp mode opens one tool at a time, so `always` members stay declared and
+    // everything else follows the per-tool exposure set.
+    const level = memberLoading(owner, name);
+    if (level === "off") {
+      hidden.push(name);
+      continue;
+    }
+    if (level === "always") continue;
+    if (!open.has(name.toLowerCase())) hidden.push(name);
   }
   return hidden;
 }
@@ -444,6 +528,41 @@ function isGroupableTool(name: string): boolean {
   return name !== DISCOVERY_TOOL_NAME && name !== PTC_TRANSPORT_NAME;
 }
 
+/** The sub-group a member belongs to; first match wins. */
+export function subGroupFor(group: ToolGroupPolicy, name: string): ToolSubGroupPolicy | undefined {
+  return (group.subGroups ?? []).find((sub) => matchesAnyPattern(name, sub.patterns));
+}
+
+/** Lower-cased exposure key for opening a whole group. */
+export function groupOpenKey(name: string): string {
+  return name.toLowerCase();
+}
+
+/** Lower-cased exposure key for opening one sub-group. */
+export function subGroupOpenKey(groupName: string, subName: string): string {
+  return `${groupName}::${subName}`.toLowerCase();
+}
+
+/**
+ * The effective loading of one member: member override beats its sub-group,
+ * which beats the group, which falls back to `ondemand`.
+ */
+export function memberLoading(group: ToolGroupPolicy, name: string): GroupLoading {
+  const base = group.loading ?? "ondemand";
+  // An "off" group is authoritative: nothing inside it may be declared.
+  if (base === "off") return "off";
+  const overrides = group.overrides ?? [];
+  for (let index = overrides.length - 1; index >= 0; index -= 1) {
+    const entry = overrides[index]!;
+    if (matchesPattern(name, entry.match)) return entry.loading;
+  }
+  // Declaring a sub-group means "this block is a separate unit", so an omitted
+  // sub-group loading means on-demand rather than inheriting an "always" group.
+  const sub = subGroupFor(group, name);
+  if (sub !== undefined) return sub.loading ?? "ondemand";
+  return base;
+}
+
 export function matchesPattern(value: string, pattern: string): boolean {
   if (!pattern.includes("*")) return value === pattern;
   const escaped = pattern.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*");
@@ -476,6 +595,63 @@ function groupDescriptionOf(group: Record<string, unknown> | undefined): string 
   if (typeof group.description === "string" && group.description.trim()) return group.description.trim();
   if (typeof group.label === "string" && group.label.trim()) return group.label.trim();
   return undefined;
+}
+
+/**
+ * Read one group's provider clusters, keeping only names the group itself
+ * declares. Wildcard sub-group patterns are accepted and resolved per member.
+ */
+function normalizeSubGroups(value: unknown, groupPatterns: readonly string[]): ToolSubGroupPolicy[] {
+  const out: ToolSubGroupPolicy[] = [];
+  const seen = new Set<string>();
+  for (const raw of Array.isArray(value) ? value : []) {
+    const record = asRecord(raw);
+    if (record === undefined) continue;
+    const patterns = uniqueStrings(record.patterns)
+      .filter((name) => name.includes("*") || matchesAnyPattern(name, groupPatterns));
+    if (patterns.length === 0) continue;
+    const owner = typeof record.owner === "string" && record.owner.trim() ? record.owner.trim() : undefined;
+    const name = normalizeGroupName(typeof record.name === "string" && record.name.trim() ? record.name : owner ?? "子组");
+    const key = name.toLowerCase();
+    if (name === "" || seen.has(key)) continue;
+    seen.add(key);
+    const loading = record.loading === "always" || record.loading === "ondemand" ? record.loading : undefined;
+    out.push({
+      ...(owner === undefined ? {} : { owner }),
+      name,
+      patterns,
+      ...(loading === undefined ? {} : { loading }),
+    });
+  }
+  return out;
+}
+
+/** Read one group's member-level overrides; `off` entries fold into `disabled`. */
+function normalizeOverrides(
+  value: unknown,
+  groupPatterns: readonly string[],
+  subGroups: readonly ToolSubGroupPolicy[],
+): ToolLoadingOverride[] {
+  const memberPatterns = [...groupPatterns, ...subGroups.flatMap((sub) => sub.patterns)];
+  const out: ToolLoadingOverride[] = [];
+  const seen = new Set<string>();
+  for (const raw of Array.isArray(value) ? value : []) {
+    const record = asRecord(raw);
+    if (record === undefined) continue;
+    const match = typeof record.match === "string" && record.match.trim()
+      ? record.match.trim()
+      : typeof record.tool === "string" && record.tool.trim() ? record.tool.trim() : "";
+    if (match === "") continue;
+    if (!match.includes("*") && !matchesAnyPattern(match, memberPatterns)) continue;
+    if (seen.has(match)) continue;
+    const loading = record.loading === "always" || record.loading === "ondemand" || record.loading === "off"
+      ? record.loading
+      : undefined;
+    if (loading === undefined) continue;
+    seen.add(match);
+    out.push({ match, loading });
+  }
+  return out;
 }
 
 function uniqueStrings(value: unknown): string[] {

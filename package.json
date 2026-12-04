@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-manager",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Manage DSH agent tools per preset with on-demand groups or MCP-style tool_find loading",
   "type": "module",
   "files": [

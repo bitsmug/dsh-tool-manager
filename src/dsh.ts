@@ -31,6 +31,8 @@ export interface AgentLike {
 
 export interface ToolSchemaLike {
   name: string;
+  /** Registering plugin entry, when the caller recovered one (never gates visibility). */
+  owner?: string;
   description: string;
   parameters: Record<string, unknown>;
 }

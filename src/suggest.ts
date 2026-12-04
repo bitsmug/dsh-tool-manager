@@ -28,8 +28,20 @@ export interface GroupSuggestionRequest {
   selection?: ModelSelectionLike;
 }
 
+/** One provider cluster the model proposes inside a group. */
+export interface AutoGroupSubGroupSuggestion {
+  owner?: string;
+  name: string;
+  tools: string[];
+  loading?: "always" | "ondemand";
+}
+
 export interface AutoGroupSuggestion extends GroupSuggestion {
   tools: string[];
+  /** Proposed group-level loading; the page shows it as a draft default. */
+  loading?: "always" | "ondemand" | "off";
+  /** Provider clusters; their tools are always a subset of `tools`. */
+  subGroups?: AutoGroupSubGroupSuggestion[];
 }
 
 export interface AutoGroupResult {
@@ -291,21 +303,79 @@ export function buildAutoGroupPrompt(request: AutoGroupRequest): string {
   const tools = request.tools.map((tool) => ({
     name: tool.name,
     description: normalizeWhitespace(tool.description),
+    ...(tool.owner === undefined ? {} : { owner: tool.owner }),
   }));
   const forbidden = request.otherGroupNames.length > 0 ? request.otherGroupNames : ["（无）"];
   return [
-    "请把以下尚未分组的工具按共同能力和使用场景聚类成多个按需工具组，并为每组生成中文名称和描述。",
+    "请把以下尚未分组的工具聚类成多个按需工具组，并为每组生成中文名称、描述与加载档位。",
+    "归属（owner）是每个工具的来源插件，只作为**分块依据**，不是组本身：",
+    "- 同一 owner 的工具必须落在同一个 subGroups 块里，不得拆到两个块；",
+    "- 组是「意图/场景」，可以由多个 owner 的块合并而成，也可以只含一个块；",
+    "- 每个块给出 loading：只有几乎每个会话都会用到的块才写 always，其余留空（按需）。",
     "要求：",
-    "1. 每个工具最多出现在一个组；tools 必须使用输入中的精确工具名。",
+    "1. 每个工具最多出现在一个块里；tools 必须使用输入中的精确工具名。",
     "2. 不要为了覆盖全部工具而制造不合理分组；不适合归组的工具放入 ungrouped。",
-    "3. 避免只有一个工具的碎片组，也避免含义模糊、规模过大的杂项组；组数由工具语义决定。",
-    "4. 每组名称使用简洁自然的中文，建议 2 到 10 个汉字；描述用一句简洁中文概括用途。",
+    "3. 避免只有一个成员的碎片组（一次打开的成本高于省下的 schema）；组数由语义决定。",
+    "4. 组名 2 到 10 个汉字；描述一句中文；subGroups[].name 给块一个可读名字（可用插件名）。",
     `5. 新组名称互不重复，且不得与这些现有分组重名：${forbidden.join("、")}。`,
     "6. 只输出一个 JSON 对象，不要输出 Markdown、解释或额外字段。",
-    "格式：{\"groups\":[{\"name\":\"...\",\"description\":\"...\",\"tools\":[\"exact_name\"]}],\"ungrouped\":[\"exact_name\"]}",
+    "格式：{\"groups\":[{\"name\":\"...\",\"description\":\"...\",\"loading\":\"ondemand\",\"subGroups\":[{\"owner\":\"owner-name\",\"name\":\"块名\",\"tools\":[\"exact_name\"],\"loading\":\"always\"}]}],\"ungrouped\":[\"exact_name\"]}",
     "候选工具：",
     JSON.stringify(tools, null, 2),
   ].join("\n");
+}
+
+/**
+ * Deterministic default grouping: one group per registering plugin.
+ *
+ * No model call and no invented boundaries — the provider axis is the cheapest
+ * useful starting point, and the page can merge these blocks afterwards.
+ */
+export function autoGroupsByOwner(
+  tools: readonly ToolSchemaLike[],
+  otherGroupNames: readonly string[] = [],
+): AutoGroupResult {
+  const forbidden = new Set(otherGroupNames.map(normalizeComparableName));
+  const byOwner = new Map<string, string[]>();
+  const ungrouped: string[] = [];
+  for (const tool of tools) {
+    if (typeof tool?.name !== "string" || tool.name === "") continue;
+    const owner = typeof tool.owner === "string" && tool.owner.trim() ? tool.owner.trim() : "";
+    if (owner === "") {
+      ungrouped.push(tool.name);
+      continue;
+    }
+    const members = byOwner.get(owner) ?? [];
+    members.push(tool.name);
+    byOwner.set(owner, members);
+  }
+  const groups: AutoGroupSuggestion[] = [];
+  const used = new Set<string>();
+  for (const [owner, members] of [...byOwner].sort((left, right) => left[0].localeCompare(right[0]))) {
+    if (members.length === 0) continue;
+    const base = ownerNameOf(owner);
+    let name = base;
+    let suffix = 2;
+    while (forbidden.has(normalizeComparableName(name)) || used.has(normalizeComparableName(name))) {
+      name = `${base} ${suffix}`;
+      suffix += 1;
+    }
+    used.add(normalizeComparableName(name));
+    groups.push({
+      name,
+      description: `由插件 ${owner} 提供的工具（按来源自动分组）。`,
+      loading: "ondemand",
+      tools: [...members],
+      subGroups: [{ owner, name: base, tools: [...members] }],
+    });
+  }
+  return { groups, ungrouped };
+}
+
+/** A readable group label from a package specifier, e.g. `@scope/dsh-tool-jobs` → `jobs`. */
+function ownerNameOf(owner: string): string {
+  const bare = owner.split("/").filter(Boolean).pop() ?? owner;
+  return bare.replace(/^dsh-tool-/, "").replace(/^dsh-/, "") || bare;
 }
 
 export function parseAutoGroupResult(
@@ -330,8 +400,17 @@ export function parseAutoGroupResult(
     if (forbidden.has(comparable)) throw new Error(`模型生成的名称“${name}”与现有分组重复`);
     if (groupNames.has(comparable)) throw new Error(`模型生成了重复的分组名称“${name}”`);
     groupNames.add(comparable);
-    if (!Array.isArray(record.tools) || record.tools.length === 0) throw new Error(`分组“${name}”没有工具`);
-    const names = record.tools.map((value) => {
+    // A block-structured group may omit `tools`: the blocks then define membership.
+    const rawTools = Array.isArray(record.tools)
+      ? record.tools
+      : Array.isArray(record.subGroups)
+        ? record.subGroups.flatMap((sub) => {
+            const subTools = (sub as Record<string, unknown> | null)?.tools;
+            return Array.isArray(subTools) ? subTools : [];
+          })
+        : [];
+    if (rawTools.length === 0) throw new Error(`分组“${name}”没有工具`);
+    const names = rawTools.map((value) => {
       if (typeof value !== "string" || !value.trim()) throw new Error(`分组“${name}”包含无效工具名`);
       return value.trim();
     });
@@ -341,7 +420,17 @@ export function parseAutoGroupResult(
       if (assigned.has(toolName)) throw new Error(`工具“${toolName}”被分到多个组`);
       assigned.add(toolName);
     }
-    groups.push({ name, description, tools: names });
+    const loading = record.loading === "always" || record.loading === "ondemand" || record.loading === "off"
+      ? record.loading
+      : undefined;
+    const subGroups = parseSubGroups(record.subGroups, name, names);
+    groups.push({
+      name,
+      description,
+      tools: names,
+      ...(loading === undefined ? {} : { loading }),
+      ...(subGroups.length === 0 ? {} : { subGroups }),
+    });
   }
   if (groups.length === 0) throw new Error("模型没有生成任何有效分组，请手工分组或重试");
   const declaredUngrouped = parsed.ungrouped === undefined ? [] : parsed.ungrouped;
@@ -359,6 +448,58 @@ export function parseAutoGroupResult(
     if (!assigned.has(name) && !seenUngrouped.has(name)) ungrouped.push(name);
   }
   return { groups, ungrouped };
+}
+
+/**
+ * Read and validate one group's provider clusters.
+ *
+ * The blocks are presentation, so an absent value is fine; what must hold is
+ * that every member belongs to the group and no member appears twice.
+ */
+function parseSubGroups(
+  value: unknown,
+  groupName: string,
+  members: readonly string[],
+): AutoGroupSubGroupSuggestion[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`分组“${groupName}”的 subGroups 不是数组`);
+  const memberSet = new Set(members);
+  const owners = new Set<string>();
+  const used = new Set<string>();
+  const out: AutoGroupSubGroupSuggestion[] = [];
+  for (const raw of value) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error(`分组“${groupName}”包含格式无效的子组`);
+    }
+    const record = raw as Record<string, unknown>;
+    if (!Array.isArray(record.tools) || record.tools.length === 0) {
+      throw new Error(`分组“${groupName}”的子组没有工具`);
+    }
+    const tools = record.tools.map((item) => {
+      if (typeof item !== "string" || !item.trim()) throw new Error(`分组“${groupName}”的子组包含无效工具名`);
+      return item.trim();
+    });
+    for (const tool of tools) {
+      if (!memberSet.has(tool)) throw new Error(`子组里的“${tool}”不属于分组“${groupName}”`);
+      if (used.has(tool)) throw new Error(`工具“${tool}”出现在分组“${groupName}”的多个子组里`);
+      used.add(tool);
+    }
+    const owner = typeof record.owner === "string" && record.owner.trim() ? record.owner.trim() : undefined;
+    if (owner !== undefined) {
+      if (owners.has(owner)) throw new Error(`分组“${groupName}”里同一插件出现了多个子组`);
+      owners.add(owner);
+    }
+    const name = normalizeWhitespace(typeof record.name === "string" ? record.name : owner ?? "块");
+    if (!name) throw new Error(`分组“${groupName}”的子组缺少名称`);
+    const loading = record.loading === "always" || record.loading === "ondemand" ? record.loading : undefined;
+    out.push({
+      ...(owner === undefined ? {} : { owner }),
+      name,
+      tools,
+      ...(loading === undefined ? {} : { loading }),
+    });
+  }
+  return out;
 }
 
 export function parseGroupSuggestion(output: string): GroupSuggestion {

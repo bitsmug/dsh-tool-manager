@@ -28,6 +28,9 @@ import {
   asRecord,
   denyNames,
   findGroup,
+  groupOpenKey,
+  subGroupFor,
+  subGroupOpenKey,
   groupForTool,
   isMcpMode,
   matchesAnyPattern,
@@ -763,7 +766,11 @@ export class ToolPolicyRuntime {
     }
   }
 
-  private openGroup(agent: AgentLike, requestedGroup: string | undefined): ToolListResult {
+  private openGroup(
+    agent: AgentLike,
+    requestedGroup: string | undefined,
+    requestedSubGroup?: string | undefined,
+  ): ToolListResult {
     const state = this.states.get(agent);
     if (!state) throw new Error("tool manager is not attached to this Agent");
     // `tool_list` is the last chance to see a group whose tools appeared after
@@ -778,7 +785,23 @@ export class ToolPolicyRuntime {
     if (!group) {
       throw new Error(`unknown tool group ${JSON.stringify(requestedGroup)}; known groups: ${known}`);
     }
-    state.exposures.add(group.name);
+    if (requestedSubGroup !== undefined && requestedSubGroup.trim() !== "") {
+      const sub = group.subGroups?.find((item) => item.name.toLowerCase() === requestedSubGroup.trim().toLowerCase());
+      if (sub === undefined) {
+        const names = (group.subGroups ?? []).map((item) => item.name).join(", ") || "(none)";
+        throw new Error(`unknown sub-group ${JSON.stringify(requestedSubGroup)} in ${JSON.stringify(group.name)}; known sub-groups: ${names}`);
+      }
+      // Opening one sub-group exposes exactly its own members.
+      state.exposures.add(subGroupOpenKey(group.name, sub.name));
+      this.reconcile(state);
+      return {
+        name: group.name,
+        subGroup: sub.name,
+        ...(group.description ? { description: group.description } : {}),
+        tools: sub.tools,
+      };
+    }
+    state.exposures.add(groupOpenKey(group.name));
     this.reconcile(state);
     return {
       name: group.name,
@@ -1168,13 +1191,17 @@ export class ToolPolicyRuntime {
   private discoveryDefinition(): unknown {    return {
       name: DISCOVERY_TOOL_NAME,
       description:
-        "Open one on-demand tool group by exact name from this session's tool-group catalog. All tools in that group become available for the rest of this session.",
+        "Open one on-demand tool group (or one sub-group inside it) by exact name from this session's tool-group catalog. Every tool it exposes becomes available for the rest of this session.",
       parameters: {
         type: "object",
         properties: {
           group: {
             type: "string",
             description: "Exact group name from this session's tool-group catalog.",
+          },
+          sub_group: {
+            type: "string",
+            description: "Optional exact sub-group name listed under that group; omit to open the whole group.",
           },
         },
         required: ["group"],
@@ -1186,12 +1213,12 @@ export class ToolPolicyRuntime {
         ],
       },
       execute: async (
-        args: { group?: string },
+        args: { group?: string; sub_group?: string },
         exec?: { agent?: AgentLike },
       ) => {
         const agent = exec?.agent;
         if (!agent) throw new Error("tool_list requires a calling agent");
-        return this.openGroup(agent, args.group);
+        return this.openGroup(agent, args.group, args.sub_group);
       },
     };
   }

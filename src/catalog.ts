@@ -4,10 +4,19 @@ import { DISCOVERY_TOOL_NAME } from "./types.js";
 
 export const CATALOG_SOURCE_KIND = "tool-manager-catalog";
 
+/** One provider cluster the model may open on its own. */
+export interface CatalogSubGroup {
+  name: string;
+  tools: string[];
+  loading?: "always" | "ondemand" | "off";
+}
+
 export interface CatalogEntry {
   name: string;
   description: string;
   tools: string[];
+  /** Present when the group is split into provider clusters. */
+  subGroups?: CatalogSubGroup[];
 }
 
 export interface CatalogHistory {
@@ -46,20 +55,55 @@ export function catalogEntriesFromGroups(
     description?: string;
     tools: readonly string[];
     loading?: "always" | "ondemand" | "off";
+    subGroups?: ReadonlyArray<{
+      name: string;
+      tools: readonly string[];
+      loading?: "always" | "ondemand" | "off";
+    }>;
   }>,
 ): CatalogEntry[] {
-  return groups
-    .filter((group) => (group.loading ?? "ondemand") === "ondemand" && group.tools.length > 0)
-    .map((group) => ({
+  const entries: CatalogEntry[] = [];
+  for (const group of groups) {
+    const loading = group.loading ?? "ondemand";
+    if (loading === "off" || group.tools.length === 0) continue;
+    const subGroups: CatalogSubGroup[] = (group.subGroups ?? [])
+      .filter((sub) => sub.tools.length > 0)
+      .map((sub) => ({
+        name: sub.name,
+        tools: [...sub.tools],
+        ...(sub.loading === undefined ? {} : { loading: sub.loading }),
+      }));
+    if (loading === "ondemand") {
+      entries.push({
+        name: group.name,
+        description: group.description ?? "",
+        tools: [...group.tools],
+        ...(subGroups.length === 0 ? {} : { subGroups }),
+      });
+      continue;
+    }
+    // An "always" group is already declared; only its on-demand sub-groups are
+    // worth opening, so that is all the catalog offers.
+    const openable = subGroups.filter((sub) => (sub.loading ?? "ondemand") === "ondemand");
+    if (openable.length === 0) continue;
+    entries.push({
       name: group.name,
       description: group.description ?? "",
-      tools: [...group.tools],
-    }));
+      tools: openable.flatMap((sub) => sub.tools),
+      subGroups: openable,
+    });
+  }
+  return entries;
 }
 
 export function digestCatalogEntries(entries: readonly CatalogEntry[]): string {
   const canonical = entries
-    .map((entry) => JSON.stringify([entry.name, entry.description, entry.tools]))
+    .map((entry) => JSON.stringify(
+      (entry.subGroups ?? []).length === 0
+        ? [entry.name, entry.description, entry.tools]
+        : [entry.name, entry.description, entry.tools,
+            (entry.subGroups ?? []).map((sub) => [sub.name, sub.loading ?? "ondemand", sub.tools])],
+    ))
     .join("\n");
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -138,16 +182,43 @@ export function readCatalogEntries(source: unknown): CatalogEntry[] | undefined 
   const readable: CatalogEntry[] = [];
   for (const entry of record.entries) {
     if (entry === null || typeof entry !== "object") return undefined;
-    const { name, description, tools } = entry as {
+    const { name, description, tools, subGroups } = entry as {
       name?: unknown;
       description?: unknown;
       tools?: unknown;
+      subGroups?: unknown;
     };
     if (typeof name !== "string" || name === "" || typeof description !== "string") return undefined;
     if (tools !== undefined && (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string"))) {
       return undefined;
     }
-    readable.push({ name, description, tools: tools === undefined ? [] : [...tools] });
+    // Sub-groups are part of the published digest, so they must survive the
+    // read-back; dropping them here made every step look like a catalog change.
+    let readSubGroups: CatalogSubGroup[] | undefined;
+    if (subGroups !== undefined) {
+      if (!Array.isArray(subGroups)) return undefined;
+      readSubGroups = [];
+      for (const raw of subGroups) {
+        if (raw === null || typeof raw !== "object") return undefined;
+        const sub = raw as { name?: unknown; tools?: unknown; loading?: unknown };
+        if (typeof sub.name !== "string" || sub.name === "") return undefined;
+        if (!Array.isArray(sub.tools) || sub.tools.some((tool) => typeof tool !== "string")) return undefined;
+        const loading = sub.loading === "always" || sub.loading === "ondemand" || sub.loading === "off"
+          ? sub.loading
+          : undefined;
+        readSubGroups.push({
+          name: sub.name,
+          tools: [...sub.tools],
+          ...(loading === undefined ? {} : { loading }),
+        });
+      }
+    }
+    readable.push({
+      name,
+      description,
+      tools: tools === undefined ? [] : [...tools],
+      ...(readSubGroups === undefined || readSubGroups.length === 0 ? {} : { subGroups: readSubGroups }),
+    });
   }
   return readable;
 }
@@ -220,7 +291,13 @@ export function applyCatalogDecision<T>(
 
 export function renderCatalogLine(entry: CatalogEntry): string {
   const heading = `- ${escapeText(entry.name)} (${entry.tools.length} tools)${entry.description ? `: ${escapeText(entry.description)}` : ""}`;
-  return `${heading}\n  Tools: ${entry.tools.map(escapeText).join(", ")}`;
+  const lines = [`${heading}\n  Tools: ${entry.tools.map(escapeText).join(", ")}`];
+  const subGroups = entry.subGroups ?? [];
+  if (subGroups.length > 0) {
+    const rendered = subGroups.map((sub) => `${escapeText(sub.name)}(${sub.tools.length})${sub.loading === "always" ? "[always]" : ""}`);
+    lines.push(`  Sub-groups: ${rendered.join(" | ")}`);
+  }
+  return lines.join("\n");
 }
 
 function escapeText(value: string): string {

@@ -86,6 +86,13 @@ interface PromptAffinityStore {
   readonly sectionFibers: Map<string, WeakRef<FiberLike>[]>;
   /** Exact section -> tool names recovered from pre-mounted plugin callbacks. */
   learnedSectionTools: Map<string, Set<string>>;
+  /**
+   * Plugin entry name -> the tools that entry declared.
+   *
+   * This is the provider axis: a tool's owner is an attribute, not a container,
+   * so it feeds default grouping and display without ever gating membership.
+   */
+  learnedEntryTools: Map<string, Set<string>>;
   /** Prototypes already wrapped, so a reload never stacks wrappers. */
   readonly patched: WeakSet<object>;
   /** Entry module source, keyed by baseUrl + package specifier. */
@@ -107,6 +114,7 @@ function store(): PromptAffinityStore {
       toolsByFiber: new WeakMap(),
       sectionFibers: new Map(),
       learnedSectionTools: new Map(),
+      learnedEntryTools: new Map(),
       patched: new WeakSet(),
       moduleSources: new Map(),
     };
@@ -114,6 +122,7 @@ function store(): PromptAffinityStore {
   }
   // A plugin reload can find a store created by an older module version.
   current.learnedSectionTools ??= new Map();
+  current.learnedEntryTools ??= new Map();
   current.moduleSources ??= new Map();
   return current;
 }
@@ -137,6 +146,30 @@ export class PromptToolAffinity {
   /** The process-wide instance shared by every plugin reload. */
   static shared(): PromptToolAffinity {
     return SHARED;
+  }
+
+  /**
+   * The provider clusters recovered from plugin callbacks.
+   *
+   * Feeds the deterministic default grouping ("one plugin, one group"), the
+   * sub-group labels in the settings page, and token attribution. Ordering is
+   * insertion order of the recovery pass, so it is stable within one process.
+   */
+  owners(): Array<{ owner: string; tools: string[] }> {
+    this.ensureLearnedForCurrentLayers();
+    return [...store().learnedEntryTools]
+      .map(([owner, tools]) => ({ owner, tools: [...tools] }))
+      .filter((entry) => entry.tools.length > 0);
+  }
+
+  /** The plugin entry that declared one tool, when it could be recovered. */
+  ownerOf(toolName: string): string | undefined {
+    if (typeof toolName !== "string" || toolName === "") return undefined;
+    this.ensureLearnedForCurrentLayers();
+    for (const [owner, tools] of store().learnedEntryTools) {
+      if (tools.has(toolName)) return owner;
+    }
+    return undefined;
   }
 
   /**
@@ -200,6 +233,10 @@ export class PromptToolAffinity {
       // a module-level helper called directly from apply(), so the callback
       // source has no tool declarations. Read the entry's module source in that
       // case; only a single-section module is safe to attribute wholesale.
+      // The provider axis: remember which entry declared which tools.
+      const owner = ownerLabelOf(fibers);
+      if (owner !== undefined && declaredTools.size > 0) rememberEntryTools(owner, declaredTools);
+
       const entry = fibers.map((fiber) => fiber.entry).find((value) => value !== undefined);
       const moduleSource = entry === undefined ? undefined : moduleSourceOf(entry);
       if (moduleSource !== undefined) {
@@ -591,6 +628,26 @@ function requesterPath(base: string): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The plugin entry name shared by one fiber group, when it has one. */
+function ownerLabelOf(fibers: readonly FiberLike[]): string | undefined {
+  for (const fiber of fibers) {
+    const name = fiber.entry?.options?.name;
+    if (typeof name === "string" && name.length > 0) return name;
+  }
+  return undefined;
+}
+
+/** Remember which entry declared which tools (the provider axis). */
+function rememberEntryTools(owner: string, tools: Iterable<string>): void {
+  const state = store();
+  let members = state.learnedEntryTools.get(owner);
+  if (members === undefined) {
+    members = new Set();
+    state.learnedEntryTools.set(owner, members);
+  }
+  for (const tool of tools) if (tool.length > 0) members.add(tool);
 }
 
 /** Record an exact set of members recovered from a pre-mounted plugin. */

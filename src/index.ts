@@ -48,7 +48,9 @@ import {
   type ToolManagerSettings,
   type ToolManagerSnapshot,
 } from "./types.js";
+import { PromptToolAffinity } from "./prompt-affinity.js";
 import {
+  autoGroupsByOwner,
   generateAutoGroups,
   generateGroupSuggestion,
   normalizeCustomPrompt,
@@ -790,6 +792,18 @@ export function apply(ctx: unknown): void {
             ));
           const selected = selectSuggestionTools(schemas, body?.toolNames);
           const otherGroupNames = normalizeGroupNames(body?.otherGroupNames);
+          // The provider axis: every candidate carries the plugin entry that
+          // declared it, so blocks can be formed without asking the model and
+          // the model pass may only merge them.
+          const affinity = PromptToolAffinity.shared();
+          const withOwners = selected.map((schema) => {
+            const owner = affinity.ownerOf(schema.name);
+            return owner === undefined ? schema : { ...schema, owner };
+          });
+          if (body?.groupByOwner === true) {
+            // Deterministic default: one group per registering plugin, no model call.
+            return autoGroupsByOwner(withOwners, otherGroupNames);
+          }
           const timeoutMs = body?.timeoutMs === undefined
             ? undefined
             : validateGenerationTimeout(body.timeoutMs);
@@ -797,7 +811,7 @@ export function apply(ctx: unknown): void {
           if (body?.prompt !== undefined && prompt === undefined) throw new Error("提示词不能为空");
           const resolved = await resolveGenerationSelection(llm, defaultModel, generationChoiceOf(body));
           const result = await generateAutoGroups(llm, defaultModel, {
-            tools: selected,
+            tools: withOwners,
             otherGroupNames,
             prompt,
             selection: resolved.selection,

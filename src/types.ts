@@ -14,6 +14,25 @@ export type PresetPolicyMap = Record<string, PresetToolPolicy>;
 
 export type GroupLoading = "always" | "ondemand" | "off";
 
+/** A provider cluster inside one group; `owner` comes from the registering plugin. */
+export interface ToolSubGroupPolicy {
+  /** Registering plugin entry name, when the runtime recovered one. */
+  owner?: string;
+  /** Display name; falls back to `owner` when absent. */
+  name: string;
+  /** Members of this sub-group; always a subset of the group's own patterns. */
+  patterns: string[];
+  /** Overrides the group's loading for these members; absent inherits it. */
+  loading?: "always" | "ondemand";
+}
+
+/** One member-level loading choice; more specific than a sub-group or the group. */
+export interface ToolLoadingOverride {
+  /** Exact tool name, or a `*` wildcard over the group's members. */
+  match: string;
+  loading: GroupLoading;
+}
+
 export interface ToolGroupPolicy {
   /** Display name the model uses to open this group. */
   name: string;
@@ -25,6 +44,10 @@ export interface ToolGroupPolicy {
   loading?: GroupLoading;
   /** Members that stay unavailable even when the group is open. */
   disabled?: string[];
+  /** Provider clusters for display and finer loading; they never gate membership. */
+  subGroups?: ToolSubGroupPolicy[];
+  /** Member-level loading overrides, the finest granularity. */
+  overrides?: ToolLoadingOverride[];
 }
 
 export interface PresetToolPolicy {
@@ -157,6 +180,17 @@ export interface PresetTokenStats {
   disabledTokens: number;
 }
 
+/** One provider cluster as the settings page and catalog see it. */
+export interface ResolvedSubGroupView {
+  owner?: string;
+  name: string;
+  patterns: string[];
+  tools: string[];
+  /** Effective loading with the group default filled in. */
+  loading: "always" | "ondemand" | "off";
+  tokens?: ToolTokenEstimate;
+}
+
 export interface ResolvedGroupView {
   name: string;
   description?: string;
@@ -168,6 +202,10 @@ export interface ResolvedGroupView {
   disabled: string[];
   /** Present only for groups with active members. */
   tokens?: ToolTokenEstimate;
+  /** Provider clusters present in this Preset, with their live members. */
+  subGroups?: ResolvedSubGroupView[];
+  /** Member-level overrides the group carries, for the editor round-trip. */
+  overrides?: Array<{ match: string; loading: GroupLoading }>;
 }
 
 export interface PresetOrphans {
@@ -224,5 +262,7 @@ export type ToolListGroupView = {
 export type ToolListResult = {
   name: string;
   description?: string;
+  /** Present when only one sub-group was opened. */
+  subGroup?: string;
   tools: string[];
 };
