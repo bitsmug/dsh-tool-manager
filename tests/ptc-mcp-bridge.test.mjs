@@ -21,48 +21,28 @@ const SETTINGS = {
 };
 
 /**
- * A Host tools service shaped like the real one for the two reads a PTC step
- * makes: `definitions()` feeds the generated SDK text, `schemas()` feeds the
- * program's `tools` namespace. The host derives the second from the first
- * today, which is exactly what leaves a grouped tool unbound, so this fake
- * derives it the same way and nothing else.
+ * DSH 0.2.3 removed `schemas()` / `definitions()` / `resolve()` / `executable()`
+ * and replaced the executor with root registries. The old "PTC binding bridge"
+ * patched `ToolsService.prototype.schemas`, which no longer exists — the plugin
+ * must now leave the Host alone and hide names through `restrict({deny})` in the
+ * Agent's own scope instead.
  */
 function harness() {
   const registered = new Map();
-  const ptcExecutor = { renderSdk: (defs = []) => defs.map((def) => `function ${def.name}() {}`).join("\n") };
-  const nativeExecutor = { describe: () => ({ schemas: [] }) };
+  const restricted = [];
   const agents = [];
-  let ptcAgent;
   const hostTools = {
-    definitions(scope, toolSet) {
-      return toolSet === undefined
-        ? SCHEMAS.map((schema) => ({ ...schema, execute: async () => ({}) }))
-        : [...toolSet.view(scope).values()];
-    },
-    schemas(scope, toolSet) {
-      return this.definitions(scope, toolSet).map((definition) => ({
-        name: definition.name,
-        description: definition.description,
-        parameters: definition.parameters,
-      }));
-    },
-    selectExecutor(scope) {
-      return scope !== undefined && scope === ptcAgent ? ptcExecutor : nativeExecutor;
-    },
+    getAll() { return SCHEMAS.map((schema) => ({ ...schema, execute: async () => ({}) })); },
     register(definition) {
       registered.set(definition.name, definition);
       return () => registered.delete(definition.name);
     },
-    restrict() { return () => {}; },
-    async resolve() {
-      const view = new Map(SCHEMAS.map((schema) => [schema.name, { ...schema, execute: async () => ({}) }]));
-      return { dispose() {}, view: () => view };
-    },
+    restrict(filter) { restricted.push(filter); return () => {}; },
   };
   const scopedTools = {
-    schemas() { return SCHEMAS; },
+    getAll() { return SCHEMAS; },
     register() { throw new Error("unit test: scoped register must not be used"); },
-    restrict() { throw new Error("unit test: mcp mode must not call restrict"); },
+    restrict(filter) { restricted.push(filter); return () => {}; },
     guard() { return () => {}; },
   };
   const makeAgent = (id) => ({
@@ -71,9 +51,9 @@ function harness() {
     session: { seq: 0, surface: { nodes: [] }, eventAt() { return undefined; } },
   });
   const nativeAgent = makeAgent("agent-native");
-  ptcAgent = makeAgent("agent-ptc");
+  const ptcAgent = makeAgent("agent-ptc");
   agents.push(nativeAgent, ptcAgent);
-  const originalSchemas = hostTools.schemas;
+  const originalGetAll = hostTools.getAll;
   const context = {
     get(name) {
       if (name === "tools") return hostTools;
@@ -84,41 +64,25 @@ function harness() {
   };
   const runtime = new ToolPolicyRuntime(context, { composedPreset: () => "standard" }, SETTINGS);
   runtime.start();
-  return { runtime, nativeAgent, ptcAgent, hostTools, registered, originalSchemas };
+  return { runtime, nativeAgent, ptcAgent, hostTools, registered, restricted, originalGetAll };
 }
 
-describe("mcp mode on a PTC preset — program binding bridge", () => {
-  it("binds a grouped tool for a PTC program while the SDK text keeps it out", async () => {
-    const { runtime, ptcAgent, hostTools } = harness();
-    const set = await hostTools.resolve({ agent: ptcAgent });
-    assert.ok(![...set.view(ptcAgent).keys()].includes("calendar"),
-      "the generated SDK must not declare the grouped tool");
-    const schemas = hostTools.schemas(ptcAgent, set);
-    const names = schemas.map((schema) => schema.name);
-    assert.ok(names.includes("calendar"),
-      "a PTC program needs a binding for the grouped tool, or `await tools.calendar()` is a TypeError");
-    assert.ok(names.includes("read"), "always-on tools keep their binding");
-    assert.ok(!names.includes("secret"), "a disabled tool stays unbound");
-    assert.ok(!names.includes("tool_list"), "the group opener stays unbound");
-    const calendar = schemas.find((schema) => schema.name === "calendar");
-    assert.equal(calendar.parameters.properties.day.type, "string",
-      "the binding carries the real parameter schema, not a shell");
+describe("mcp mode under DSH 0.2.3 — no prototype seams", () => {
+  it("never patches the host tool registry", async () => {
+    const { runtime, hostTools, originalGetAll } = harness();
+    assert.equal(hostTools.getAll, originalGetAll, "0.2.3 has no schemas()/definitions() to bridge");
+    assert.equal(hostTools.schemas, undefined, "the removed API is not invented by the plugin");
     await runtime.dispose();
+    assert.equal(hostTools.getAll, originalGetAll, "unloading leaves the Host untouched");
   });
 
-  it("leaves a native preset with the declared-only answer", async () => {
-    const { runtime, nativeAgent, hostTools } = harness();
-    const set = await hostTools.resolve({ agent: nativeAgent });
-    const names = hostTools.schemas(nativeAgent, set).map((schema) => schema.name);
-    assert.deepEqual(names, ["read"],
-      "native dispatch reads the map's get(); schemas() must not start declaring grouped tools");
+  it("hides unopened group members through the Agent's own restriction", async () => {
+    const { runtime, restricted } = harness();
+    const deny = restricted.at(-1)?.deny ?? [];
+    assert.ok(deny.includes("calendar"), "a grouped tool must be hidden until tool_find reads the group: " + deny.join(","));
+    assert.ok(deny.includes("secret"), "an explicitly disabled tool is hidden");
+    assert.ok(!deny.includes("read"), "an ungrouped enabled tool stays visible");
+    assert.ok(!deny.includes("run_code"), "the PTC transport entry is never denied");
     await runtime.dispose();
-  });
-
-  it("restores the host schemas method when the runtime is disposed", async () => {
-    const { runtime, hostTools, originalSchemas } = harness();
-    assert.notEqual(hostTools.schemas, originalSchemas, "the bridge installs one wrapper");
-    await runtime.dispose();
-    assert.equal(hostTools.schemas, originalSchemas, "unloading leaves the Host untouched");
   });
 });

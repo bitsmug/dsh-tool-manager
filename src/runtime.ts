@@ -6,7 +6,7 @@ import type {
   ToolRuntimeLike,
   ToolSchemaLike,
 } from "./dsh.js";
-import { presetForAgent, resolvePresets, serviceIdentity } from "./dsh.js";
+import { presetForAgent, readSchemas, resolvePresets, serviceIdentity } from "./dsh.js";
 import {
   applyCatalogDecision,
   catalogEntriesFromGroups,
@@ -441,7 +441,25 @@ export class ToolPolicyRuntime {
   private inheritedSchemas(agent: AgentLike): ToolSchemaLike[] {
     const scopedTools = agent.ctx.get<ToolRuntimeLike>("tools");
     if (!scopedTools) return [];
-    return scopedTools.schemas(agent);
+    return this.agentSchemas(scopedTools, agent);
+  }
+
+  /**
+   * Read one Agent's tool surface.
+   *
+   * `getAll(agent)` answers through the root that Agent selects: a native root
+   * lists every tool it sees, a PTC root only `run_code`. DSH 0.2.3 exposes no
+   * API for a PTC root's bindings, so such a Session cannot be enumerated at all;
+   * report what the root does list and let the caller flag the catalog as
+   * incomplete instead of silently claiming "no tools".
+   */
+  private agentSchemas(scopedTools: ToolRuntimeLike, agent: AgentLike): ToolSchemaLike[] {
+    const scoped = readSchemas(scopedTools, agent);
+    if (!isPtcOnlySurface(scoped)) return scoped;
+    const host = this.hostTools();
+    const unscoped = host === undefined || host === scopedTools ? [] : readSchemas(host);
+    const withoutTransport = unscoped.filter((schema) => schema.name !== PTC_TRANSPORT_NAME);
+    return withoutTransport.length > 0 ? withoutTransport : scoped;
   }
 
   private observe(state: AgentState): void {
@@ -580,8 +598,15 @@ export class ToolPolicyRuntime {
       }
       if (group && group.loading === "ondemand") {
         const open = new Set([...state.exposures].map((name) => name.toLowerCase()));
-        if (!open.has(group.name.toLowerCase())) {
-          return `tool ${JSON.stringify(execution.name)} belongs to on-demand group ${JSON.stringify(group.name)} which is not open; call ${DISCOVERY_TOOL_NAME} with ${JSON.stringify({ group: group.name })} first`;
+        // 0.2.3 removed "declared but not callable": an mcp-mode member is opened
+        // by `tool_find` (per tool), a groups-mode group by `tool_list` (per group).
+        const opened = isMcpMode(policy)
+          ? open.has(execution.name.toLowerCase())
+          : open.has(group.name.toLowerCase());
+        if (!opened) {
+          return isMcpMode(policy)
+            ? `tool ${JSON.stringify(execution.name)} belongs to on-demand group ${JSON.stringify(group.name)}; call ${MCP_FIND_TOOL_NAME} with ${JSON.stringify({ group: group.name })} before calling it (DSH 0.2.3 cannot call an undeclared tool)`
+            : `tool ${JSON.stringify(execution.name)} belongs to on-demand group ${JSON.stringify(group.name)} which is not open; call ${DISCOVERY_TOOL_NAME} with ${JSON.stringify({ group: group.name })} first`;
         }
       }
       return `tool ${JSON.stringify(execution.name)} is unavailable under the tool-manager policy for this Agent preset`;
@@ -700,12 +725,15 @@ export class ToolPolicyRuntime {
     let nextSchemas: ToolSchemaLike[];
     try {
       const known = new Set(state.baseline);
-      if (!force && scopedTools.schemas(state.agent).every((schema) => known.has(schema.name))) return false;
+      // 0.2.3: getAll(agent) already reflects our restriction, so the visible
+      // read is the "did anything new appear" probe; lifting ours and reading
+      // again is the full surface (exactly the pre-0.2.3 two-phase read).
+      if (!force && this.agentSchemas(scopedTools, state.agent).every((schema) => known.has(schema.name))) return false;
       this.mutating = true;
       try {
         state.restriction?.();
         state.restriction = undefined;
-        nextSchemas = scopedTools.schemas(state.agent);
+        nextSchemas = this.agentSchemas(scopedTools, state.agent);
       } finally {
         this.mutating = false;
       }
@@ -1121,6 +1149,16 @@ export class ToolPolicyRuntime {
       throw new Error(`unknown tool group ${JSON.stringify(requested)}; known groups: ${known}`);
     }
     const members = new Set(group.tools);
+    // 0.2.3: an undeclared name cannot be called at all, so reading a group's
+    // schema must also declare it — record the members and re-apply the policy
+    // (the next step captures them, exactly like `tool_list` opening a group).
+    let changed = false;
+    for (const name of group.tools) {
+      if (state.exposures.has(name) || state.exposures.has(name.toLowerCase())) continue;
+      state.exposures.add(name);
+      changed = true;
+    }
+    if (changed) this.reconcile(state);
     return groupLookup(
       { name: group.name, ...(group.description ? { description: group.description } : {}) },
       state.baselineSchemas.filter((schema) => members.has(schema.name)),
@@ -1353,20 +1391,10 @@ export class ToolPolicyRuntime {
 
   private reconcile(state: AgentState): void {
     const policy = this.policy(state.agent);
-    if (isMcpMode(policy)) {
-      // Hiding stays in the per-step projection (`tools.resolve` filter): the
-      // mcp mode recomputes visibility whenever a tool is opened, and a scope
-      // local registration cannot be restricted anyway. Keeping the registry
-      // lookup untouched also lets `tools.executable` answer for opened tools.
-      this.mutating = true;
-      try {
-        state.restriction?.();
-        state.restriction = undefined;
-      } finally {
-        this.mutating = false;
-      }
-      return;
-    }
+    // DSH 0.2.3 removed the per-step projection (`tools.resolve`): the model's
+    // declarations ARE `getAll(agent)`, so restricting is the only way to hide a
+    // name — and it must happen in both modes. `tool_find` re-opens the names it
+    // reports, which is how mcp mode keeps its token saving.
     const deny = denyNames(
       policy,
       state.baseline,
@@ -1673,6 +1701,16 @@ function methodOwner(value: unknown, name: string): Record<string, unknown> | un
     owner = Object.getPrototypeOf(owner) as object | null;
   }
   return undefined;
+}
+
+/**
+ * Whether a scope's root is a PTC registry, which lists only its program entry.
+ *
+ * A PTC root binds its tools inside programs; DSH exposes no API for those
+ * bindings, so an empty-or-run_code-only surface is the whole enumerable view.
+ */
+function isPtcOnlySurface(schemas: readonly ToolSchemaLike[]): boolean {
+  return schemas.length === 1 && schemas[0]?.name === PTC_TRANSPORT_NAME;
 }
 
 /**

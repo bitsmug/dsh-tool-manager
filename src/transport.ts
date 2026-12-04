@@ -80,9 +80,14 @@ export function measurePresetTokens(runtime: ToolRuntimeLike, scope: unknown): T
 }
 
 function readDefinitions(runtime: ToolRuntimeLike, scope: unknown): ToolDefinitionLike[] {
-  if (typeof runtime.definitions !== "function") return [];
+  // 0.2.3 removed `definitions()`; `getAll(scope)` returns ToolDefinitions, which
+  // carry the same `output` schema the SDK renderer reads.
+  const source = typeof runtime.getAll === "function"
+    ? () => runtime.getAll?.(scope)
+    : typeof runtime.definitions === "function" ? () => runtime.definitions?.(scope) : undefined;
+  if (source === undefined) return [];
   try {
-    const definitions = runtime.definitions(scope);
+    const definitions = source();
     if (!Array.isArray(definitions)) return [];
     return definitions
       .filter((definition): definition is ToolDefinitionLike => {

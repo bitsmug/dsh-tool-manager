@@ -48,7 +48,8 @@ function harness(settings, { legacy = false } = {}) {
   const scopedTools = {
     schemas() { return SCHEMAS; },
     register() { throw new Error("unit test: scoped register must not be used"); },
-    restrict() { if (!legacy) throw new Error("unit test: mcp mode must not call restrict"); return () => {}; },
+    restrict(filter) { restricted.push(filter); return () => {}; },
+    getAll() { return SCHEMAS; },
     guard(callback) { guardCallback = callback; return () => {}; },
   };
   const agent = {
@@ -118,14 +119,17 @@ describe("mcp loading mode — policy", () => {
 });
 
 describe("mcp loading mode — runtime", () => {
-  it("hides legacy native and PTC declarations without blocking grouped calls", async () => {
+  it("hides legacy declarations and still refuses an undeclared mcp member", async () => {
     const { runtime, agent, guard, hostTools, assemble } = harness({
       presets: { standard: { mode: "mcp", disabled: ["secret"], groups: [{ name: "日历", patterns: ["calendar"] }] } },
     }, { legacy: true });
     const filtered = await assemble()({}, async () => ({ sections: [], tools: SCHEMAS }));
+    // 旧宿主（<0.2.2）装配层仍可裁声明；这里保留那条路径的回归。
     assert.deepEqual(filtered.tools.map((tool) => tool.name), ["read"]);
     assert.deepEqual(hostTools.sdkSchemas(agent).map((tool) => tool.name), ["read"]);
-    assert.equal(guard()({ name: "calendar" }), undefined);
+    // 0.2.3 起 mcp 成员由 restrict 隐藏（核心不允许调用未声明名字），
+    // 所以 guard 现在给的是"先 tool_find 读组"，不再是放行。
+    assert.match(guard()({ name: "calendar" }), /call tool_find/);
     assert.match(guard()({ name: "secret" }), /disabled/);
     await runtime.dispose();
     assert.deepEqual(hostTools.sdkSchemas(agent), SCHEMAS);
@@ -142,8 +146,8 @@ describe("mcp loading mode — runtime", () => {
     await runtime.dispose();
   });
 
-  it("registers tool_find, keeps every tool in the step set, and never restricts", async () => {
-    const { runtime, agent, registered, restricted, guard, hostTools } = harness({
+  it("restricts unopened group members until tool_find declares them", async () => {
+    const { runtime, agent, registered, restricted, guard } = harness({
       presets: {
         standard: {
           mode: "mcp", disabled: ["secret"], mcp: {},
@@ -154,15 +158,18 @@ describe("mcp loading mode — runtime", () => {
     assert.ok(registered.has("tool_find"), "mcp mode must register tool_find");
     assert.equal(registered.has("tool_open"), false, "no open step exists");
     assert.equal(registered.has("tool_call"), false, "no proxy step exists");
-    assert.equal(restricted.length, 0, "mcp mode must not call restrict()");
-    assert.equal(guard()({ name: "calendar" }), undefined, "a grouped tool must pass the guard");
+    // 0.2.3 删掉了"可调用但不在声明里"：待发现的组成员必须被 restrict 掉，
+    // 否则模型会在清单里看到它，而核心又不允许调用未声明名字。
+    const initial = restricted.at(-1);
+    assert.ok(initial, "mcp mode must restrict the unopened group members");
+    assert.ok(initial.deny.includes("calendar"), "a grouped tool is hidden until found: " + initial.deny.join(","));
+    assert.ok(!initial.deny.includes("read"), "an ungrouped enabled tool stays visible");
     assert.match(guard()({ name: "secret" }), /disabled/, "an explicitly disabled tool is blocked");
 
-    const set = await hostTools.resolve({ agent });
-    const view = set.view("agent-1");
-    assert.ok(view.get("calendar"), "a grouped tool stays reachable by name");
-    assert.ok(![...view.keys()].includes("calendar"), "a grouped tool is not declared");
-    assert.ok([...view.keys()].includes("read"), "an ungrouped enabled tool is declared, like the group mode");
+    // tool_find 读到组 ⇒ 成员进入 exposures ⇒ 下一次 reconcile 不再 deny 它们
+    await registered.get("tool_find").execute({ group: "日历" }, { agent });
+    const after = restricted.at(-1);
+    assert.ok(!after.deny.includes("calendar"), "tool_find must re-declare the found tool: " + after.deny.join(","));
     await runtime.dispose();
   });
 
@@ -309,14 +316,12 @@ describe("mcp loading mode — groups", () => {
     },
   };
 
-  it("keeps grouped tools out of the declaration set but callable", async () => {
-    const { runtime, agent, hostTools } = harness(GROUPED);
-    const set = await hostTools.resolve({ agent });
-    const view = set.view("agent-1");
-    assert.ok(![...view.keys()].includes("calendar"),
-      "a grouped tool must not be declared: the group stands in for it");
-    assert.ok(view.get("calendar"), "a grouped tool stays reachable by name, so it needs no activation");
-    assert.ok([...view.keys()].includes("read"), "an exposed tool is still declared");
+  it("hides grouped tools until the model reads the group", async () => {
+    const { runtime, agent, restricted } = harness(GROUPED);
+    // 0.2.3：声明集 = getAll(agent) ⇒ "不声明但仍可调用"不可能存在。
+    const initial = restricted.at(-1);
+    assert.ok(initial.deny.includes("calendar"), "a grouped tool must be hidden until found");
+    assert.ok(!initial.deny.includes("read"), "an ungrouped enabled tool stays visible");
     await runtime.dispose();
   });
 

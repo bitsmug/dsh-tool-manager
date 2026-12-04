@@ -40,7 +40,7 @@ import type {
   ToolRuntimeLike,
   ToolSchemaLike,
 } from "./dsh.js";
-import { resolvePresets } from "./dsh.js";
+import { readSchemas, resolvePresets } from "./dsh.js";
 import { registryOwnsAgentBinding } from "./preset-repair.js";
 
 /** Session events that prove a Session is no longer blank. */
@@ -414,7 +414,7 @@ export function isBlankSession(session: AgentSessionLike | undefined): boolean {
 function toolNames(tools: ToolRuntimeLike | undefined, agent: AgentLike): readonly string[] | undefined {
   if (tools === undefined) return undefined;
   try {
-    return tools.schemas(agent).map((schema) => schema.name);
+    return readSchemas(tools, agent).map((schema) => schema.name);
   } catch {
     return undefined;
   }

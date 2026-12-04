@@ -36,7 +36,18 @@ export interface ToolSchemaLike {
 }
 
 export interface ToolRuntimeLike {
-  schemas(scope?: unknown): ToolSchemaLike[];
+  /**
+   * The model-facing schemas, on DSH ≤ 0.2.2. Removed in 0.2.3 together with
+   * `definitions()` / `resolve()` / `executable()`: the step now captures
+   * `getAll(scope)` instead (`ToolStep.capture`).
+   */
+  schemas?(scope?: unknown): ToolSchemaLike[];
+  /**
+   * Entries of the root a scope selects (DSH ≥ 0.2.3). A native root lists every
+   * tool the scope sees, after shadowing and restrictions; a PTC root lists only
+   * its program entry, and no API exposes that root's bindings.
+   */
+  getAll?(scope?: unknown): readonly unknown[];
   /**
    * Raw visible definitions, including the `output` schema that `schemas()`
    * projects away. Absent on a Host older than the PTC transport.
@@ -233,6 +244,63 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+/**
+ * The tools a scope sees, projected to model-facing schemas.
+ *
+ * DSH 0.2.3 removed `schemas()` / `definitions()`: the model-facing list is
+ * `ctx.tools.getAll(scope)` (the loop captures it as the step's `ToolStep`).
+ * `schemas()` stays as the ≤ 0.2.2 path. A broken registry must never take the
+ * caller's catalog down, so every failure reads as "no tools".
+ * @param tools - the (scoped) tools service.
+ * @param scope - Agent or preset scope; omitted selects the unscoped view.
+ * @param strict - rethrow a failing projection instead of reading as empty.
+ * @returns the scope's schemas in registry order.
+ */
+export function readSchemas(
+  tools: ToolRuntimeLike | undefined,
+  scope?: unknown,
+  strict = false,
+): ToolSchemaLike[] {
+  if (tools === undefined || tools === null) return [];
+  try {
+    if (typeof tools.schemas === "function") {
+      const schemas = scope === undefined ? tools.schemas() : tools.schemas(scope);
+      if (Array.isArray(schemas)) return schemas;
+    }
+  } catch (error) {
+    // A projection that throws must not take the caller's catalog down; the
+    // settings snapshot asks for `strict` so it can report the reason instead.
+    if (strict) throw error;
+    return [];
+  }
+  try {
+    if (typeof tools.getAll === "function") {
+      const entries = scope === undefined ? tools.getAll() : tools.getAll(scope);
+      if (Array.isArray(entries)) return projectSchemas(entries);
+    }
+  } catch {
+    // TOOL_REGISTRY_UNAVAILABLE reads as empty for the same reason.
+  }
+  return [];
+}
+
+/** Keep only the fields the plugin models, dropping `execute` / `output`. */
+function projectSchemas(entries: readonly unknown[]): ToolSchemaLike[] {
+  const out: ToolSchemaLike[] = [];
+  for (const entry of entries) {
+    const record = asRecord(entry);
+    if (record === undefined) continue;
+    const name = typeof record.name === "string" ? record.name : undefined;
+    if (name === undefined || name === "") continue;
+    out.push({
+      name,
+      description: typeof record.description === "string" ? record.description : "",
+      parameters: asRecord(record.parameters) ?? {},
+    });
+  }
+  return out;
+}
+
 /** Read through one preset's revision lease and always release it. */
 export async function readPresetScope<T>(
   presets: AgentPresetsLike,
@@ -253,5 +321,5 @@ export function schemasForPreset(
   tools: ToolRuntimeLike,
   id?: string,
 ): Promise<ToolSchemaLike[]> {
-  return readPresetScope(presets, id, (scope) => tools.schemas(scope));
+  return readPresetScope(presets, id, (scope) => readSchemas(tools, scope));
 }

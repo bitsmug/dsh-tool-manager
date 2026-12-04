@@ -1,5 +1,5 @@
 import type { AgentPresetsLike, ToolRuntimeLike } from "./dsh.js";
-import { readPresetScope } from "./dsh.js";
+import { readPresetScope, readSchemas } from "./dsh.js";
 import { policyFor, policyOrphans, resolveActiveGroups, resolveGroups } from "./policy.js";
 import { estimateGroupTokens, estimateToolTokens, presetTokenStats } from "./stats.js";
 import { measurePresetTokens, type TokenModel } from "./transport.js";
@@ -37,7 +37,7 @@ export async function buildSnapshot(
     if (!broken) {
       try {
         const read = await readPresetScope(presets, composition.id, (scope) => ({
-          schemas: tools.schemas(scope),
+          schemas: readSchemas(tools, scope, true),
           model: measurePresetTokens(tools, scope),
         }));
         model = read.model;

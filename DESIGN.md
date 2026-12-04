@@ -19,6 +19,20 @@
 
 ## 2. 已验证的 DSH 事实
 
+### 2.1.1 0.2.3 起：只剩 `restrict`（v0.2.3-alpha.2 `tool-registry-roots`）
+
+`schemas()` / `definitions()` / `resolve()` / `executable()` 已被核心删除；模型的工具清单 =
+`ToolStep.capture(ctx.tools, agent)` = `ctx.tools.getAll(agent)`，而 `system-prompt/assemble`
+瀑布**收不到 tools**（`dsh-system-prompt` 先算 tools、跑完瀑布之后才把 tools 挂回），
+`systemPrompt.tools()` 的 provider 又是并集。
+
+⇒ 改变"模型可见清单"的唯一手段是把 `restrict({ deny })` 装在**该 Agent 自己的作用域**上
+（`agent.ctx.get("tools").restrict(...)`）：名字从 `getAll` 与 dispatch 同时消失。
+`restrict` 现在还接受尚未注册的名字，旧的"从报错里解析 known global tools"兜底可以删。
+
+⇒ 因此 §2.2.1 的 `tools.resolve()` 补丁与 §2.2.2 的 PTC `schemas()` 桥接在 0.2.3 上是死代码
+（方法不存在 ⇒ 自动跳过）；**scope-local 工具仍只能由 guard 拦**，不会从清单消失。
+
 ### 2.1 工具统一汇入 `ctx.tools`
 
 原生插件、第三方插件和 MCP bridge 都调用 `ctx.tools.register()`。MCP 的公开名稳定为：
@@ -44,7 +58,9 @@ mcp__<serverName>__<rawToolName>
 
 `restrict()` 只作用于 inherited（global + 祖先 scope）注册，Agent 自身作用域的注册按设计始终可见。DSH 0.2.2 之前，这一块由 `system-prompt/assemble` 的 `assembly.tools` 过滤兜住；0.2.2 把该 waterfall 改成只含 `sections` / `contexts` / `variables` 的 `PromptPresentation`，并在 waterfall 之后挂回工具声明，提示词层已无法删除声明。
 
-### 2.2.1 0.2.2 起改为过滤每一步的准入集合
+### 2.2.1（≤ 0.2.2 历史方案，0.2.3 起作废）过滤每一步的准入集合
+
+> **0.2.3 起作废**：`tools.resolve()` 已删除，见 §2.1.1。保留本节只为解释旧行为与旧代码路径。
 
 0.2.2 的 agent loop 在 `preStep()` 中先 `tools.resolve({ agent, modelSelection, signal })` 得到该步准入集合，随后提示词声明（`definitions()` → `toolSet.view()`）、PTC 绑定与 `executable()` 查找全部从这份集合派生。
 

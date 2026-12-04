@@ -56,7 +56,9 @@ test('workspace + preset resolve independently before PTC SDK assembly', async t
   assert.ok(!ptc.sdk.includes('web') && ptc.sdk.includes('tool_find'));
   assert.ok(!other.sdk.includes('read') && other.sdk.includes('danger'));
   assert.ok(!unowned.sdk.includes('extra') && unowned.sdk.includes('danger'));
-  assert.equal(f.p.guard('web'), undefined, 'MCP grouped tools remain executable');
+  // 0.2.3：未声明的名字核心直接 UNKNOWN_TOOL，所以 mcp 模式改用 restrict + tool_find，
+  // guard 在这里给的是"先去 tool_find 读组"的文案，而不是放行。
+  assert.match(f.p.guard('web'), /call tool_find/, 'MCP grouped tools are hidden until tool_find reads them');
   assert.match(f.s.guard('web'), /not open/);
   assert.ok(f.registered.has('tool_find'), 'workspace MCP mode registers the discovery tool');
 });
@@ -113,7 +115,7 @@ test('atomic file changes reclose altered groups and stay isolated by workspace 
   assert.match(f.s.guard('extra'), /not open/, 'same name in changed workspace rules must not stay open');
   assert.equal(f.s.guard('danger'), undefined, 'empty array clears preset disabled list');
   assert.match(f.other.guard('read'), /disabled/, 'other workspace is unchanged');
-  assert.equal(f.p.guard('web'), undefined, 'other preset keeps MCP execution semantics');
+  assert.match(f.p.guard('web'), /call tool_find/, 'other preset keeps mcp semantics (hide until found)');
   await writeFile(f.file, 'presets: {standard: {disabled: [');
   await f.store.prepare(f.a);
   assert.deepEqual(f.runtime.effectivePolicy(f.s).disabled, [], 'invalid YAML keeps last good configuration');

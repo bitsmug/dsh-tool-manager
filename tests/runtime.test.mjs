@@ -1713,7 +1713,7 @@ describe("a compaction keep limit", () => {
     await runtime.dispose();
   });
 
-  it("ignores the limit in mcp mode, which has no open state", async () => {
+  it("keeps mcp-mode members restricted until tool_find declares them", async () => {
     const h = host([...open("a", "GitHub"), compaction()], {
       disabled: [],
       groups,
@@ -1724,8 +1724,10 @@ describe("a compaction keep limit", () => {
     runtime.start();
     await h.preStep()({ agent: h.agent }, () => ({ kind: "enter", messages: [] }));
 
-    assert.deepEqual(h.restricted, []);
-    assert.equal(h.guard({ name: "github_issue" }), undefined);
+    // 0.2.3：mcp 模式没有"可调用但缺席"，未发现的组成员必须被 deny；
+    // 压缩的 keepAfterCompaction 仍然不作用于 mcp 模式（没有"组打开"状态可裁剪）。
+    assert.ok(h.restricted.includes("github_issue"), "an undiscovered group member is restricted: " + h.restricted.join(","));
+    assert.match(h.guard({ name: "github_issue" }), /call tool_find/);
     await runtime.dispose();
   });
 });

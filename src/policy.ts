@@ -296,7 +296,7 @@ export function denyNames(
   toolNames: readonly string[],
   exposures: ReadonlySet<string>,
 ): string[] {
-  if (isMcpMode(policy)) return mcpDenyNames(policy, toolNames);
+  if (isMcpMode(policy)) return mcpDenyNames(policy, toolNames, exposures);
   const groups = resolveOnDemandGroups(policy, toolNames);
   const owners = groupOwners(policy, toolNames);
   const open = new Set([...exposures].map((name) => name.toLowerCase()));
@@ -332,22 +332,28 @@ export function denyNames(
 function mcpDenyNames(
   policy: PresetToolPolicy,
   toolNames: readonly string[],
+  exposures: ReadonlySet<string>,
 ): string[] {
   const disabled = new Set(policy.disabled);
   const owners = groupOwners(policy, toolNames);
+  const open = new Set([...exposures].map((name) => name.toLowerCase()));
   const hidden: string[] = [];
   for (const name of toolNames) {
     if (name === PTC_TRANSPORT_NAME) continue;
-    // In mcp mode every registered tool stays callable; the declaration set
-    // hides explicit disables, closed groups, and disabled group members.
+    // DSH 0.2.3 removed the "declared but not callable" split: an undeclared
+    // tool fails as UNKNOWN_TOOL, so mcp mode must hide group members here and
+    // let `tool_find` re-declare the ones the model asks for.
     if (disabled.has(name) || name === DISCOVERY_TOOL_NAME) {
       hidden.push(name);
       continue;
     }
     const owner = owners.get(name);
-    if (owner !== undefined && (owner.loading === "off" || owner.disabled.includes(name))) {
+    if (owner === undefined) continue;
+    if (owner.loading === "off" || owner.disabled.includes(name)) {
       hidden.push(name);
+      continue;
     }
+    if (owner.loading === "ondemand" && !open.has(name.toLowerCase())) hidden.push(name);
   }
   return hidden;
 }

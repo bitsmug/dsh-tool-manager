@@ -137,7 +137,10 @@ describe("tool-manager policy", () => {
       ],
     };
     const names = ["a1", "a2", "b1", "c1", "c2", "read"];
-    assert.deepEqual(denyNames(policy, names, new Set()), ["a2", "c1", "c2"]);
+    // 0.2.3：未发现的按需组成员必须一起隐藏（核心已无法"声明缺席但可调用"），
+    // tool_find 读到组后把它们放进 exposures，deny 清单随之收缩。
+    assert.deepEqual(denyNames(policy, names, new Set()), ["a2", "b1", "c1", "c2"]);
+    assert.deepEqual(denyNames(policy, names, new Set(["b1"])), ["a2", "c1", "c2"]);
     assert.deepEqual(mcpGroupedNames(policy, names), ["b1"]);
     assert.deepEqual(mcpGroups(policy, names).map((group) => group.name), ["OnDemand"]);
   });

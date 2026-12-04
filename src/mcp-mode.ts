@@ -99,7 +99,7 @@ export function renderMcpNoticeText(state: McpNoticeState, update: boolean): str
     lines.push(group.description ? `- ${group.name}: ${group.description}` : `- ${group.name}`);
   }
   lines.push("</available_tool_groups>", "");
-  lines.push(`Call ${MCP_FIND_TOOL_NAME}({ group: "<name>" }) to read that group's tools; every one of them is callable by its own name, and reading a schema changes nothing.`);
+  lines.push(`Call ${MCP_FIND_TOOL_NAME}({ group: "<name>" }) to read that group's tools; the group's members become callable on the next step, so read the schema before calling one.`);
   if (update) lines.push("This notice replaces every earlier tool-loading notice in this session.");
   lines.push("</system-reminder>");
   return lines.join("\n");

@@ -15,7 +15,7 @@ import type {
   ToolRuntimeLike,
   ToolSchemaLike,
 } from "./dsh.js";
-import { asRecord, resolvePresets, schemasForPreset, serviceIdentity } from "./dsh.js";
+import { asRecord, readSchemas, resolvePresets, schemasForPreset, serviceIdentity } from "./dsh.js";
 import { CompositionWatch } from "./composition-watch.js";
 import { ToolManagerConfigStore } from "./config.js";
 import {
@@ -153,7 +153,8 @@ export class PresetSchemaProbe {
     // and disposal. One turn helps them settle, but is not a completeness proof;
     // the UI therefore labels these as observations, not guaranteed tools.
     await nextEventLoopTurn();
-    return handle.agent.ctx.get<ToolRuntimeLike>("tools")?.schemas(handle.agent);
+    const tools = handle.agent.ctx.get<ToolRuntimeLike>("tools");
+    return tools === undefined ? undefined : readSchemas(tools, handle.agent);
   }
 
   /**

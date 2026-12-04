@@ -11,6 +11,29 @@
 - 修复 Cordis 同一服务的代理身份变化导致冷预设探测成功却显示不可用，以及探针反复重建的问题。
 - 无持久化服务时支持内存探测；保留有界的近期真实会话工具观察，并在探测失败时显示原因。
 
+## [2.0.0] - 2026-12-04
+
+### Changed
+
+- **适配 DSH 0.2.3 的工具根注册表**。v0.2.3-alpha.2 的 `tool-registry-roots` 删除了
+  `schemas()` / `definitions()` / `resolve()` / `executable()`，模型的工具清单改为
+  `ctx.tools.getAll(agent)`（每步被 `ToolStep.capture` 捕获）。插件因此：
+  - 基线与目录改读 `getAll(scope)`（旧宿主的 `schemas()` 保留为兼容分支）；
+  - 关闭 / 按需收起改由 **Agent 自己作用域的 `restrict({ deny })`** 落地 —— 名字从
+    `getAll` 与 dispatch 同时消失，"不可见也不可调用"；
+  - 不再包装 `ToolsService.prototype.resolve()` / `.schemas()` / `.sdkSchemas()`：
+    0.2.3 已没有这些方法（旧宿主检测仍在，但 2.0.0 只在 0.2.3 上验证）。
+- **MCP 按需模式语义变化**：0.2.3 不允许调用未声明的工具，`tool_find({ group })` 因此改为
+  "返回整组 schema **并声明**该组成员，供下一步调用"；没读过的组照旧不占工具表。
+- 设置页的 PTC SDK 文本计价退化为原生 JSON 计价（`selectExecutor()` 已删除），
+  `transport` 字段如实标注。
+- `engines.dsh` 提升为 `>=0.2.3-alpha.3`。
+
+### Added
+
+- `tests/dsh-0.2.3-contract.test.mjs`：用一个**没有任何已删除 API** 的假宿主验证插件能安装、
+  能按策略 restrict、能开组；任何残留的旧调用点会在这里直接失败。
+
 ## [1.7.0] - 2026-12-03
 
 ### Added
