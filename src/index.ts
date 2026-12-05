@@ -795,14 +795,28 @@ export function apply(ctx: unknown): void {
           // The provider axis: every candidate carries the plugin entry that
           // declared it, so blocks can be formed without asking the model and
           // the model pass may only merge them.
+          // One recovery pass for the whole candidate list: `ownerOf()` per tool
+          // would re-check the layer signature once per name.
           const affinity = PromptToolAffinity.shared();
+          const guidanceSections = new Map<string, string>();
+          for (const schema of selected) {
+            if (typeof schema.guidanceSection === "string" && schema.guidanceSection !== "") {
+              guidanceSections.set(schema.name, schema.guidanceSection);
+            }
+          }
+          const affinityReport = affinity.report(selected.map((schema) => schema.name), guidanceSections);
+          const ownersByTool = new Map<string, string>();
+          for (const entry of affinityReport.owners) {
+            for (const tool of entry.tools) ownersByTool.set(tool, entry.owner);
+          }
           const withOwners = selected.map((schema) => {
-            const owner = affinity.ownerOf(schema.name);
+            const owner = ownersByTool.get(schema.name);
             return owner === undefined ? schema : { ...schema, owner };
           });
+          const coverage = { ...affinityReport.coverage, unowned: affinityReport.unowned };
           if (body?.groupByOwner === true) {
             // Deterministic default: one group per registering plugin, no model call.
-            return autoGroupsByOwner(withOwners, otherGroupNames);
+            return { ...autoGroupsByOwner(withOwners, otherGroupNames), coverage };
           }
           const timeoutMs = body?.timeoutMs === undefined
             ? undefined
@@ -816,7 +830,58 @@ export function apply(ctx: unknown): void {
             prompt,
             selection: resolved.selection,
           }, timeoutMs);
-          return resolved.notice ? { ...result, modelNotice: resolved.notice } : result;
+          return resolved.notice
+            ? { ...result, modelNotice: resolved.notice, coverage }
+            : { ...result, coverage };
+        })().then(
+          (result) => sendJson(res, 200, result),
+          (error) => sendJson(res, 400, { ok: false, message: errorMessage(error) }),
+        );
+      },
+    });
+
+    route({
+      kind: "exact",
+      path: "/tool-manager/api/owners",
+      handler: (req, res) => {
+        if (String(req.method ?? "POST").toUpperCase() !== "POST") {
+          sendJson(res, 405, { ok: false, message: "method not allowed" });
+          return;
+        }
+        void (async () => {
+          const live = services();
+          if (!live) throw new Error(SERVICE_RELOADING);
+          const body = asRecord(await readJsonBody(req));
+          const presetId = typeof body?.presetId === "string" ? body.presetId.trim() : "";
+          let schemas: ToolSchemaLike[];
+          if (presetId) {
+            const inventory = await live.presets.compositionInventory();
+            if (!inventory.some((item) => item.id === presetId)) {
+              throw new Error(`unknown preset ${JSON.stringify(presetId)}`);
+            }
+            await catalog.ensure(presetId);
+            const standing = await schemasForPreset(live.presets, live.tools, presetId);
+            schemas = mergeSchemas(catalog.schemasFor(presetId), standing)
+              .filter((schema) => (
+                schema.name !== DISCOVERY_TOOL_NAME
+                && schema.name !== PTC_TRANSPORT_NAME
+                && schema.name !== MCP_FIND_TOOL_NAME
+              ));
+          } else {
+            schemas = readSchemas(live.tools);
+          }
+          const seen = new Set<string>();
+          const names: string[] = [];
+          const sections = new Map<string, string>();
+          for (const schema of schemas) {
+            if (seen.has(schema.name)) continue;
+            seen.add(schema.name);
+            names.push(schema.name);
+            if (typeof schema.guidanceSection === "string" && schema.guidanceSection !== "") {
+              sections.set(schema.name, schema.guidanceSection);
+            }
+          }
+          return PromptToolAffinity.shared().report(names, sections);
         })().then(
           (result) => sendJson(res, 200, result),
           (error) => sendJson(res, 400, { ok: false, message: errorMessage(error) }),

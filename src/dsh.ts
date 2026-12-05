@@ -33,6 +33,12 @@ export interface ToolSchemaLike {
   name: string;
   /** Registering plugin entry, when the caller recovered one (never gates visibility). */
   owner?: string;
+  /**
+   * The provider-declared guidance section, when the definition carries one.
+   * Tools sharing a section are one family by the plugin author's own claim,
+   * which is how a name built from row config still reaches its provider.
+   */
+  guidanceSection?: string;
   description: string;
   parameters: Record<string, unknown>;
 }
@@ -294,10 +300,15 @@ function projectSchemas(entries: readonly unknown[]): ToolSchemaLike[] {
     if (record === undefined) continue;
     const name = typeof record.name === "string" ? record.name : undefined;
     if (name === undefined || name === "") continue;
+    const guidance = asRecord(record.guidance);
+    const guidanceSection = typeof guidance?.section === "string" && guidance.section !== ""
+      ? guidance.section
+      : undefined;
     out.push({
       name,
       description: typeof record.description === "string" ? record.description : "",
       parameters: asRecord(record.parameters) ?? {},
+      ...(guidanceSection === undefined ? {} : { guidanceSection }),
     });
   }
   return out;

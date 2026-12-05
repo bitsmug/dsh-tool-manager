@@ -44,9 +44,18 @@ export interface AutoGroupSuggestion extends GroupSuggestion {
   subGroups?: AutoGroupSubGroupSuggestion[];
 }
 
+export interface AutoGroupCoverage {
+  owned: number;
+  total: number;
+  /** Why each leftover carries no provider; the page shows them by reason. */
+  unowned?: Array<{ name: string; reason: string }>;
+}
+
 export interface AutoGroupResult {
   groups: AutoGroupSuggestion[];
   ungrouped: string[];
+  /** Provider identification coverage for the candidate list. */
+  coverage?: AutoGroupCoverage;
 }
 
 export interface AutoGroupRequest {
@@ -334,6 +343,7 @@ export function buildAutoGroupPrompt(request: AutoGroupRequest): string {
 export function autoGroupsByOwner(
   tools: readonly ToolSchemaLike[],
   otherGroupNames: readonly string[] = [],
+  options: { readonly leftoverGroup?: string } = {},
 ): AutoGroupResult {
   const forbidden = new Set(otherGroupNames.map(normalizeComparableName));
   const byOwner = new Map<string, string[]>();
@@ -369,11 +379,32 @@ export function autoGroupsByOwner(
       subGroups: [{ owner, name: base, tools: [...members] }],
     });
   }
+  // Leftovers are the tools no provider axis could explain. Optionally collect
+  // them in one reviewable group instead of leaving them to the always-on list.
+  const leftover = options.leftoverGroup?.trim();
+  if (leftover !== undefined && leftover !== "" && ungrouped.length > 0) {
+    let name = leftover;
+    let suffix = 2;
+    while (forbidden.has(normalizeComparableName(name)) || used.has(normalizeComparableName(name))) {
+      name = `${leftover} ${suffix}`;
+      suffix += 1;
+    }
+    groups.push({
+      name,
+      description: "尚未识别归属的工具，可在此手动整理。",
+      loading: "ondemand",
+      tools: [...ungrouped],
+    });
+    return { groups, ungrouped: [] };
+  }
   return { groups, ungrouped };
 }
 
-/** A readable group label from a package specifier, e.g. `@scope/dsh-tool-jobs` → `jobs`. */
+/** A readable group label from a provider id or package specifier. */
 function ownerNameOf(owner: string): string {
+  if (owner === "mcp-resources") return "MCP 资源";
+  if (owner.startsWith("mcp:")) return `MCP · ${owner.slice(4)}`;
+  if (owner.startsWith("plugin:")) return owner.slice(7);
   const bare = owner.split("/").filter(Boolean).pop() ?? owner;
   return bare.replace(/^dsh-tool-/, "").replace(/^dsh-/, "") || bare;
 }

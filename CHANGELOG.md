@@ -11,6 +11,22 @@
 - 修复 Cordis 同一服务的代理身份变化导致冷预设探测成功却显示不可用，以及探针反复重建的问题。
 - 无持久化服务时支持内存探测；保留有界的近期真实会话工具观察，并在探测失败时显示原因。
 
+## [2.2.0] - 2026-12-05
+
+### Added
+
+- 「按归属分组」的归属识别改为分层解析，依次是：MCP 命名约定（`mcp__<server>__*` → `mcp:<server>`，设置页显示为 `MCP · <server>`；`list_mcp_resources` 等三个共享工具 → `mcp-resources`）、注册时观察到的 live fiber、结构恢复、`include()` 注册表的归属。此前只依赖结构恢复，因此 MCP 工具、`AgentToolRegistry` 一类注册表工具、以及回调里只调用模块函数的插件都识别不到。
+- 新增 `POST /tool-manager/api/owners`：返回 `{ coverage: { owned, total }, owners, unowned: [{ name, reason }] }`，未识别工具带原因（`no-registration` / `anonymous-fiber` / `unnamed`）。`/auto-group`（含「按归属分组」）的响应新增 `coverage`，预览框显示「归属识别 X / Y 个工具」，并列出未识别工具及原因。
+- `autoGroupsByOwner()` 新增 `leftoverGroup` 选项（接口层，默认关）：把未识别工具收进一个可审阅的组，而不是散落在常驻工具里。
+
+### Fixed
+
+- 结构恢复补两面兜底，解决「入口只有一个 re-export」与「打包成单文件」的插件：① 沿入口模块的**相对 import 图**往下读（`lib/index.js` → `lib/core/apply.js` → `lib/core/tools.js`，限制 60 文件 / 单文件 2 MB / 每插件 8 MB，并缓存）；② 用「引号内的工具名字面量」做宽匹配（`billion-context-dsh` 这类 500 KB 单文件 bundle 的声明不在 `defineTool({` 的 400 字符窗口内）。入口解析在包的 `exports` 不允许解析根时，改走 `node_modules/<name>/package.json` 的 `main`。
+- 归属恢复的顺序 bug：`rememberEntryTools()` 原先在扫描 entry 模块源码之前调用，导致只在模块文件里声明工具的插件全部无法归属；现在先扫回调源、再扫模块源，最后统一记录，`collectToolNames()` 在 0.2.3 下改用 `getAll()` 读取全集。
+- **归属误判**（`write` / `read` / `edit` 曾被归到 `dsh-subagent-spec`）：宽匹配把插件**注释里的文档示例**当成了声明，而归属又是「谁先扫到谁赢」。现在宽匹配先剥离注释；归属改为逐工具记录**证据强度**（live 注册 > 严格声明 > 宽字面量），严格声明永远压过宽匹配且与扫描顺序无关；宽匹配只处理严格层与 live 层都没认领的工具。
+- **动态工具名归属**（`subagent_fork`）：名字来自行配置里的 `config.toolName`，源码没有任何字面量。补一层「**guidance.section 一致**」规则：工具定义自带 `guidance.section`，未识别工具若其段内已识别成员**唯一属于一个 provider** 就继承它；段内归属不一致时保持未识别，不猜。`readSchemas()` 现在保留 `guidanceSection`。
+- 实测（真实包、真实插件代码路径）：`bgjobs` 7/7；`billion-context-dsh` 的 `acp_status` / `compress` / `recall` 归属正确；`dsh-subagent-spec` 不再冒领 `write`/`read`/`edit`。
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

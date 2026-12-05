@@ -1425,7 +1425,7 @@ window.__ModuleLoader__.load({
 						}).then((result) => {
 							const notice = result.modelNotice ? String(result.modelNotice) : "";
 							if (notice) setAiNotice(notice);
-							setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice });
+							setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice, coverage: result.coverage || null });
 						}).catch((e) => setAutoGroupError(String(e.message || e))).finally(() => setAutoGrouping(false));
 					},
 				});
@@ -1454,7 +1454,7 @@ window.__ModuleLoader__.load({
 					method: "POST",
 					body: JSON.stringify({ presetId: preset.id, toolNames: selectedToolNames, otherGroupNames, groupByOwner: true }),
 				}).then((result) => {
-					setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice: "" });
+					setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice: "", coverage: result.coverage || null });
 				}).catch((e) => setAutoGroupError(String(e.message || e))).finally(() => setAutoGrouping(false));
 			}
 
@@ -2272,6 +2272,11 @@ window.__ModuleLoader__.load({
 								h("div", { style: { padding: "10px 14px" } }, group.tools.map((name) => h("div", { className: "tm_member tm_tool_name", key: name }, name))),
 							)),
 							autoPreview.notice ? h("div", { className: "tm_notice" }, autoPreview.notice) : null,
+							autoPreview.coverage ? h("div", { className: "tm_notice" },
+								"归属识别：" + autoPreview.coverage.owned + " / " + autoPreview.coverage.total + " 个工具",
+								autoPreview.coverage.unowned && autoPreview.coverage.unowned.length ? h("div", { className: "tm_code", style: { marginTop: "6px", whiteSpace: "normal" } },
+									"未识别：" + autoPreview.coverage.unowned.slice(0, 12).map((item) => item.name + "（" + item.reason + "）").join("，") + (autoPreview.coverage.unowned.length > 12 ? " 等 " + autoPreview.coverage.unowned.length + " 个" : "")) : null,
+							) : null,
 							autoPreview.ungrouped.length ? h("div", { className: "tm_notice" }, "保持常驻、未归组：", h("span", { className: "tm_code" }, autoPreview.ungrouped.join(", "))) : null,
 						),
 						h("div", { className: "tm_modal_foot" },
