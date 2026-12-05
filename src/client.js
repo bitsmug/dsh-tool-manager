@@ -1393,7 +1393,14 @@ window.__ModuleLoader__.load({
 				return preset.id + "\n" + [...toolNames].sort().join("\n") + "\n---\n" + [...otherGroupNames].sort().join("\n");
 			}
 
-			function startAutoGroup() {
+			/**
+			 * Open the shared confirmation dialog for a grouping request.
+			 *
+			 * "model" sends the tool roster; "owner-merge" lets the Host build the
+			 * stage-two prompt from the provider blocks, so an empty prompt box means
+			 * "use the Host prompt" rather than an error.
+			 */
+			function openAutoGroupConfirm(mode) {
 				if (autoGrouping) return;
 				const disabledNames = new Set(preset.policy.disabled || []);
 				const alreadyGrouped = groupedNames(preset);
@@ -1404,16 +1411,18 @@ window.__ModuleLoader__.load({
 				}
 				const allCandidateNames = candidates.map((tool) => tool.name);
 				const otherGroupNames = (preset.policy.groups || []).map((group) => group.name).filter(Boolean);
-				const initialPrompt = defaultAutoGroupPrompt(candidates, otherGroupNames);
+				const ownerMerge = mode === "owner-merge";
+				const initialPrompt = ownerMerge ? "" : defaultAutoGroupPrompt(candidates, otherGroupNames);
 				setAiConfirm({
 					kind: "auto-group",
-					title: "确认自动分组",
+					mode,
+					title: ownerMerge ? "确认归属 + 自动分组" : "确认自动分组",
 					timeoutSeconds: autoGroupTimeoutSeconds,
 					query: "",
 					selected: allCandidateNames,
 					prompt: initialPrompt,
 					promptCustom: false,
-					showPrompt: false,
+					showPrompt: !ownerMerge,
 					error: "",
 					run: (timeoutMs, selectedToolNames, prompt) => {
 						setAutoGroupTimeoutSeconds(String(timeoutMs / 1000));
@@ -1421,14 +1430,41 @@ window.__ModuleLoader__.load({
 						const signature = autoGroupSignature(selectedToolNames, otherGroupNames);
 						api("/auto-group", {
 							method: "POST",
-							body: JSON.stringify({ presetId: preset.id, toolNames: selectedToolNames, otherGroupNames, timeoutMs, prompt, generation: generationPayload(draft) }),
+							body: JSON.stringify({
+								presetId: preset.id,
+								toolNames: selectedToolNames,
+								otherGroupNames,
+								timeoutMs,
+								mode,
+								...(prompt ? { prompt } : {}),
+								generation: generationPayload(draft),
+							}),
 						}).then((result) => {
 							const notice = result.modelNotice ? String(result.modelNotice) : "";
 							if (notice) setAiNotice(notice);
-							setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice, coverage: result.coverage || null });
+							setAutoPreview({
+								presetId: preset.id,
+								signature,
+								selectedTools: selectedToolNames,
+								groups: result.groups || [],
+								ungrouped: result.ungrouped || [],
+								notice,
+								coverage: result.coverage || null,
+								mode: result.mode || mode,
+								ownerBlocks: Array.isArray(result.ownerBlocks) ? result.ownerBlocks : null,
+								fallback: result.fallback || null,
+							});
 						}).catch((e) => setAutoGroupError(String(e.message || e))).finally(() => setAutoGrouping(false));
 					},
 				});
+			}
+
+			function startAutoGroup() {
+				openAutoGroupConfirm("model");
+			}
+
+			function startOwnerMerge() {
+				openAutoGroupConfirm("owner-merge");
 			}
 
 			/**
@@ -1454,7 +1490,7 @@ window.__ModuleLoader__.load({
 					method: "POST",
 					body: JSON.stringify({ presetId: preset.id, toolNames: selectedToolNames, otherGroupNames, groupByOwner: true }),
 				}).then((result) => {
-					setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice: "", coverage: result.coverage || null });
+					setAutoPreview({ presetId: preset.id, signature, selectedTools: selectedToolNames, groups: result.groups || [], ungrouped: result.ungrouped || [], notice: "", coverage: result.coverage || null, mode: result.mode || "owner" });
 				}).catch((e) => setAutoGroupError(String(e.message || e))).finally(() => setAutoGrouping(false));
 			}
 
@@ -1466,8 +1502,10 @@ window.__ModuleLoader__.load({
 					return;
 				}
 				const selected = aiConfirm.selected || [];
-				let prompt = String(aiConfirm.prompt || "").trim();
-				if (!prompt) {
+				const prompt = String(aiConfirm.prompt || "").trim();
+				// The owner-merge stage-two prompt lives on the Host, so an empty box
+				// means "use it" instead of an error.
+				if (!prompt && aiConfirm.mode !== "owner-merge") {
 					patchAiConfirm({ error: "提示词不能为空，请输入有效提示词或点击重置为默认。" });
 					return;
 				}
@@ -1478,6 +1516,14 @@ window.__ModuleLoader__.load({
 				const run = aiConfirm.run;
 				setAiConfirm(null);
 				run(seconds * 1000, selected, prompt);
+			}
+
+			function patchAutoPreviewGroup(index, patch) {
+				setAutoPreview((current) => {
+					if (!current) return current;
+					const groups = current.groups.map((group, position) => (position === index ? { ...group, ...patch } : group));
+					return { ...current, groups };
+				});
 			}
 
 			function applyAutoGroups() {
@@ -1493,10 +1539,21 @@ window.__ModuleLoader__.load({
 					setAutoGroupError("所选工具或分组草稿已经变化，请重新自动分组。");
 					return;
 				}
+				const kept = autoPreview.groups.filter((group) => group.excluded !== true);
+				if (kept.some((group) => !String(group.name || "").trim())) {
+					setAutoGroupError("分组名称不能为空（或取消勾选该组）。");
+					return;
+				}
+				const comparable = kept.map((group) => String(group.name || "").trim().toLowerCase());
+				if (new Set(comparable).size !== comparable.length) {
+					setAutoGroupError("分组名称重复，请改名后重试。");
+					return;
+				}
 				const addedKeys = [];
 				mutatePreset((target) => {
 					if (!Array.isArray(target.policy.groups)) target.policy.groups = [];
 					for (const group of autoPreview.groups) {
+						if (group.excluded === true) continue;
 						const key = newKey();
 						addedKeys.push(key);
 						target.policy.groups.push({
@@ -2267,9 +2324,27 @@ window.__ModuleLoader__.load({
 							h("button", { className: "tm_btn", onClick: () => setAutoPreview(null) }, "关闭"),
 						),
 						h("div", { className: "tm_modal_body tm_preview_body" },
-							autoPreview.groups.map((group, index) => h("div", { className: "tm_panel tm_preview_panel", key: group.name + index },
-								h("div", { className: "tm_panel_head" }, h("div", { className: "tm_preview_meta" }, h("b", null, group.name), h("div", { className: "tm_preview_desc" }, group.description)), h("span", { className: "tm_group_count" }, group.tools.length + " 个工具")),
-								h("div", { style: { padding: "10px 14px" } }, group.tools.map((name) => h("div", { className: "tm_member tm_tool_name", key: name }, name))),
+							autoPreview.groups.map((group, index) => h("div", { className: "tm_panel tm_preview_panel", key: "preview-group-" + index },
+								h("div", { className: "tm_panel_head" },
+									h("div", { className: "tm_preview_meta" },
+										h("label", { className: "tm_muted" }, h("input", { type: "checkbox", checked: group.excluded !== true, onChange: (e) => patchAutoPreviewGroup(index, { excluded: !e.target.checked }) }), " 加入草稿"),
+										h("input", { className: "tm_input", value: group.name || "", placeholder: "组名", onChange: (e) => patchAutoPreviewGroup(index, { name: e.target.value }) }),
+										h("input", { className: "tm_input", value: group.description || "", placeholder: "描述", onChange: (e) => patchAutoPreviewGroup(index, { description: e.target.value }) }),
+										h("select", { className: "tm_input", value: group.loading || "ondemand", onChange: (e) => patchAutoPreviewGroup(index, { loading: e.target.value }) },
+											h("option", { value: "ondemand" }, "按需"),
+											h("option", { value: "always" }, "常驻"),
+										),
+									),
+									h("span", { className: "tm_group_count" }, group.tools.length + " 个工具"),
+								),
+								h("div", { style: { padding: "10px 14px" } },
+									Array.isArray(group.subGroups) && group.subGroups.length > 0
+										? group.subGroups.map((sub, subIndex) => h("div", { key: "sub" + subIndex, className: "tm_member" },
+											h("b", null, (sub.name || sub.owner || "块") + "（" + (sub.tools || []).length + "）"),
+											h("div", { className: "tm_muted tm_code", style: { whiteSpace: "normal" } }, (sub.tools || []).join("、")),
+										))
+										: group.tools.map((name) => h("div", { className: "tm_member tm_tool_name", key: name }, name)),
+								),
 							)),
 							autoPreview.notice ? h("div", { className: "tm_notice" }, autoPreview.notice) : null,
 							autoPreview.coverage ? h("div", { className: "tm_notice" },
@@ -2277,6 +2352,12 @@ window.__ModuleLoader__.load({
 								autoPreview.coverage.unowned && autoPreview.coverage.unowned.length ? h("div", { className: "tm_code", style: { marginTop: "6px", whiteSpace: "normal" } },
 									"未识别：" + autoPreview.coverage.unowned.slice(0, 12).map((item) => item.name + "（" + item.reason + "）").join("，") + (autoPreview.coverage.unowned.length > 12 ? " 等 " + autoPreview.coverage.unowned.length + " 个" : "")) : null,
 							) : null,
+							autoPreview.mode === "owner-merge" && Array.isArray(autoPreview.ownerBlocks)
+								? h("div", { className: "tm_notice" }, "阶段1：" + autoPreview.ownerBlocks.length + " 个归属块 → 阶段2：" + autoPreview.groups.length + " 个组")
+								: null,
+							autoPreview.fallback
+								? h("div", { className: "tm_notice" }, "模型不可用或调用失败，已回退为纯归属分组" + (autoPreview.fallback.message ? "（" + autoPreview.fallback.message + "）" : "") + "。")
+								: null,
 							autoPreview.ungrouped.length ? h("div", { className: "tm_notice" }, "保持常驻、未归组：", h("span", { className: "tm_code" }, autoPreview.ungrouped.join(", "))) : null,
 						),
 						h("div", { className: "tm_modal_foot" },
@@ -2450,6 +2531,7 @@ window.__ModuleLoader__.load({
 						),
 						h("div", { className: "tm_row" },
 							h("button", { className: "tm_btn", onClick: startAutoGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "用" + generationLabel + "对未分组且未关闭的工具进行聚类" : "没有可自动分组的工具" }, autoGrouping ? "自动分组中…" : "自动分组"),
+							h("button", { className: "tm_btn", onClick: startOwnerMerge, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "先用归属算出块，再由模型合并/命名/拆分子组；无模型时自动回退" : "没有可自动分组的工具" }, autoGrouping ? "归属分组中…" : "归属+自动分组"),
 							h("button", { className: "tm_btn", onClick: startOwnerGroup, disabled: autoGrouping || autoGroupCandidates.length === 0, title: autoGroupCandidates.length ? "按插件归属直接分组：零模型调用，一个插件一组" : "没有可自动分组的工具" }, "按归属分组"),
 							h("button", { className: "tm_btn", onClick: openCreate, disabled: autoGrouping }, "手动分组"),
 							h("button", {

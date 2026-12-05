@@ -58,6 +58,36 @@ export interface AutoGroupResult {
   coverage?: AutoGroupCoverage;
 }
 
+/** One provider's candidate tools: the deterministic first stage. */
+export interface OwnerToolBlock {
+  owner: string;
+  label: string;
+  tools: string[];
+}
+
+/** The candidate tools split by provider, plus the ones no provider explains. */
+export interface OwnerBlockSet {
+  blocks: OwnerToolBlock[];
+  unowned: string[];
+}
+
+export interface OwnerMergeRequest {
+  blocks: readonly OwnerToolBlock[];
+  /** Tools stage one could not attribute; they always stay ungrouped. */
+  unowned?: readonly string[];
+  /** Candidate tools, so each block member can carry its description. */
+  tools: readonly ToolSchemaLike[];
+  otherGroupNames: string[];
+  prompt?: string;
+  selection?: ModelSelectionLike;
+}
+
+/**
+ * Descriptions are truncated for the merge prompt, never dropped: naming and
+ * merging must stay grounded in what the tool actually does.
+ */
+export const MAX_TOOL_DESCRIPTION_CHARS = 120;
+
 export interface AutoGroupRequest {
   tools: ToolSchemaLike[];
   otherGroupNames: string[];
@@ -340,30 +370,46 @@ export function buildAutoGroupPrompt(request: AutoGroupRequest): string {
  * No model call and no invented boundaries — the provider axis is the cheapest
  * useful starting point, and the page can merge these blocks afterwards.
  */
-export function autoGroupsByOwner(
-  tools: readonly ToolSchemaLike[],
-  otherGroupNames: readonly string[] = [],
-  options: { readonly leftoverGroup?: string } = {},
-): AutoGroupResult {
-  const forbidden = new Set(otherGroupNames.map(normalizeComparableName));
+/**
+ * Split the candidate tools by their recovered provider.
+ *
+ * This is the deterministic half of ownership + auto grouping: no model call
+ * and no invented boundaries. Tools without a recovered owner are returned
+ * separately so the model never sees them as a fake block.
+ */
+export function ownerBlocks(tools: readonly ToolSchemaLike[]): OwnerBlockSet {
   const byOwner = new Map<string, string[]>();
-  const ungrouped: string[] = [];
+  const unowned: string[] = [];
   for (const tool of tools) {
     if (typeof tool?.name !== "string" || tool.name === "") continue;
     const owner = typeof tool.owner === "string" && tool.owner.trim() ? tool.owner.trim() : "";
     if (owner === "") {
-      ungrouped.push(tool.name);
+      unowned.push(tool.name);
       continue;
     }
     const members = byOwner.get(owner) ?? [];
     members.push(tool.name);
     byOwner.set(owner, members);
   }
+  const blocks = [...byOwner]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([owner, members]) => ({ owner, label: ownerNameOf(owner), tools: [...members] }));
+  return { blocks, unowned };
+}
+
+export function autoGroupsByOwner(
+  tools: readonly ToolSchemaLike[],
+  otherGroupNames: readonly string[] = [],
+  options: { readonly leftoverGroup?: string } = {},
+): AutoGroupResult {
+  const forbidden = new Set(otherGroupNames.map(normalizeComparableName));
+  const { blocks, unowned: ungrouped } = ownerBlocks(tools);
   const groups: AutoGroupSuggestion[] = [];
   const used = new Set<string>();
-  for (const [owner, members] of [...byOwner].sort((left, right) => left[0].localeCompare(right[0]))) {
+  for (const block of blocks) {
+    const members = block.tools;
     if (members.length === 0) continue;
-    const base = ownerNameOf(owner);
+    const base = block.label;
     let name = base;
     let suffix = 2;
     while (forbidden.has(normalizeComparableName(name)) || used.has(normalizeComparableName(name))) {
@@ -373,10 +419,10 @@ export function autoGroupsByOwner(
     used.add(normalizeComparableName(name));
     groups.push({
       name,
-      description: `由插件 ${owner} 提供的工具（按来源自动分组）。`,
+      description: `由插件 ${block.owner} 提供的工具（按来源自动分组）。`,
       loading: "ondemand",
       tools: [...members],
-      subGroups: [{ owner, name: base, tools: [...members] }],
+      subGroups: [{ owner: block.owner, name: base, tools: [...members] }],
     });
   }
   // Leftovers are the tools no provider axis could explain. Optionally collect
@@ -398,6 +444,228 @@ export function autoGroupsByOwner(
     return { groups, ungrouped: [] };
   }
   return { groups, ungrouped };
+}
+
+/**
+ * Stage-two prompt: merge provider blocks into intent groups.
+ *
+ * Every block member carries its (truncated) description because naming and
+ * merging must be grounded; the saving versus the plain auto-group prompt is
+ * that owner fields and descriptions are not repeated per group.
+ */
+export function buildOwnerMergePrompt(request: OwnerMergeRequest): string {
+  const byName = new Map(request.tools.map((tool) => [tool.name, tool]));
+  const blocks = request.blocks.map((block) => ({
+    owner: block.owner,
+    label: block.label,
+    tools: block.tools.map((name) => {
+      const description = truncateText(normalizeWhitespace(byName.get(name)?.description ?? ""), MAX_TOOL_DESCRIPTION_CHARS);
+      return { name, ...(description === "" ? {} : { description }) };
+    }),
+  }));
+  const forbidden = request.otherGroupNames.length > 0 ? request.otherGroupNames : ["（无）"];
+  return [
+    "你要把「按插件归属算好的块」合并成按需工具组，并为每组与每块生成中文名称、描述与加载档位。",
+    "规则：",
+    "1. 组 = 意图/场景：可以由多个块合并而成，也可以只含一个块；不要为了覆盖全部工具而制造不合理分组。",
+    "2. 允许把一个块拆成多个 subGroup（例如同一插件既提供论文检索又提供绘图），但拆分必须是该块工具集的不重不漏划分；每个 subGroup 必须带上原块的 owner。",
+    "3. 每个工具最多出现在一个 subGroup 里；tools 必须使用输入中的精确工具名。",
+    "4. 只能依据下面给出的工具名与 description 概括用途，不得编造未出现的功能、参数或场景；不确定时用中性描述（例如“提供 X 相关的若干操作”）。",
+    "5. 每个 subGroup 给出 loading：只有几乎每个会话都会用到的块才写 always，其余留空（按需）。",
+    "6. 组名 2 到 10 个汉字；描述一句中文；subGroups[].name 给块一个可读名字（可用插件名）。",
+    `7. 新组名称互不重复，且不得与这些现有分组重名：${forbidden.join("、")}。`,
+    "8. 只输出一个 JSON 对象，不要输出 Markdown、解释或额外字段。",
+    "格式：{\"groups\":[{\"name\":\"...\",\"description\":\"...\",\"loading\":\"ondemand\",\"subGroups\":[{\"owner\":\"owner-name\",\"name\":\"块名\",\"tools\":[\"exact_name\"],\"loading\":\"always\"}]}],\"ungrouped\":[\"exact_name\"]}",
+    "归属块：",
+    JSON.stringify(blocks, null, 2),
+  ].join("\n");
+}
+
+function truncateText(value: string, limit: number): string {
+  return value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
+}
+
+/**
+ * Read one owner-merge result.
+ *
+ * Unlike the plain auto-group parser this one permits one provider to appear in
+ * several sub-groups (a plugin can serve two intentions), so it validates a
+ * partition instead of an owner-to-block mapping: every sub-group names a known
+ * provider, every tool stays inside that provider's block, and each tool lands
+ * in exactly one place. The group's own `tools` is derived from its blocks and
+ * never trusted from the model.
+ */
+export function parseOwnerMergeResult(
+  output: string,
+  blocks: readonly OwnerToolBlock[],
+  otherGroupNames: readonly string[],
+  unownedCandidates: readonly string[] = [],
+): AutoGroupResult {
+  const parsed = parseJsonRecord(output, "模型返回的归属合并结果");
+  if (!Array.isArray(parsed.groups)) throw new Error("模型返回的归属合并结果缺少 groups 数组");
+  const blockByOwner = new Map(blocks.map((block) => [block.owner, new Set(block.tools)]));
+  const ownerByTool = new Map<string, string>();
+  for (const block of blocks) for (const tool of block.tools) ownerByTool.set(tool, block.owner);
+  const forbidden = new Set(otherGroupNames.map(normalizeComparableName));
+  const groupNames = new Set<string>();
+  const assigned = new Set<string>();
+  const groups: AutoGroupSuggestion[] = [];
+  for (const raw of parsed.groups) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new Error("模型返回了格式无效的分组");
+    const record = raw as Record<string, unknown>;
+    const name = typeof record.name === "string" ? normalizeWhitespace(record.name) : "";
+    const description = typeof record.description === "string" ? normalizeWhitespace(record.description) : "";
+    if (!name || !description) throw new Error("模型返回了名称或描述为空的分组");
+    const comparable = normalizeComparableName(name);
+    if (forbidden.has(comparable)) throw new Error(`模型生成的名称“${name}”与现有分组重复`);
+    if (groupNames.has(comparable)) throw new Error(`模型生成了重复的分组名称“${name}”`);
+    groupNames.add(comparable);
+    const subGroups = parseOwnerSubGroups(record.subGroups, record.tools, name, blockByOwner, ownerByTool, assigned);
+    const tools = subGroups.flatMap((sub) => sub.tools);
+    if (tools.length === 0) throw new Error(`分组“${name}”没有工具`);
+    const loading = record.loading === "always" || record.loading === "ondemand" ? record.loading : undefined;
+    groups.push({
+      name,
+      description,
+      tools,
+      ...(loading === undefined ? {} : { loading }),
+      ...(subGroups.length === 0 ? {} : { subGroups }),
+    });
+  }
+  if (groups.length === 0) throw new Error("模型没有生成任何有效分组，请手工分组或重试");
+  const declared = parsed.ungrouped;
+  if (declared !== undefined) {
+    if (!Array.isArray(declared)) throw new Error("模型返回的 ungrouped 不是数组");
+    for (const value of declared) {
+      if (typeof value !== "string" || !value.trim()) throw new Error("模型返回了无效的未分组工具名");
+      const tool = value.trim();
+      if (!ownerByTool.has(tool)) throw new Error(`模型返回了未知工具“${tool}”`);
+      if (assigned.has(tool)) throw new Error(`工具“${tool}”同时出现在分组和 ungrouped 中`);
+    }
+  }
+  // Everything the model left out stays visible as ungrouped rather than lost,
+  // and tools stage one could not attribute never vanish from the preview.
+  const ungrouped = [
+    ...ownerByTool.keys(),
+    ...unownedCandidates,
+  ].filter((tool, index, all) => !assigned.has(tool) && all.indexOf(tool) === index);
+  return { groups, ungrouped };
+}
+
+function parseOwnerSubGroups(
+  value: unknown,
+  rawTools: unknown,
+  groupName: string,
+  blockByOwner: ReadonlyMap<string, ReadonlySet<string>>,
+  ownerByTool: ReadonlyMap<string, string>,
+  assigned: Set<string>,
+): AutoGroupSubGroupSuggestion[] {
+  if (value === undefined) {
+    // A group may omit subGroups. Derive one block only when every member names
+    // the same provider; a mixed group must be stated explicitly.
+    if (!Array.isArray(rawTools) || rawTools.length === 0) return [];
+    const tools = normalizeToolNames(rawTools, groupName);
+    const owner = singleOwnerOf(tools, ownerByTool, groupName);
+    claimTools(tools, assigned, groupName);
+    return [{ owner, name: groupName, tools }];
+  }
+  if (!Array.isArray(value) || value.length === 0) throw new Error(`分组“${groupName}”的 subGroups 不是非空数组`);
+  const out: AutoGroupSubGroupSuggestion[] = [];
+  for (const item of value) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`分组“${groupName}”包含格式无效的子组`);
+    }
+    const record = item as Record<string, unknown>;
+    const owner = typeof record.owner === "string" ? record.owner.trim() : "";
+    if (!owner || !blockByOwner.has(owner)) throw new Error(`分组“${groupName}”的子组引用了未知归属“${owner}”`);
+    if (!Array.isArray(record.tools) || record.tools.length === 0) throw new Error(`分组“${groupName}”的子组没有工具`);
+    const tools = normalizeToolNames(record.tools, groupName);
+    const block = blockByOwner.get(owner) as ReadonlySet<string>;
+    for (const tool of tools) {
+      if (!block.has(tool)) throw new Error(`工具“${tool}”不属于归属“${owner}”`);
+    }
+    claimTools(tools, assigned, groupName);
+    const name = normalizeWhitespace(typeof record.name === "string" ? record.name : owner);
+    if (!name) throw new Error(`分组“${groupName}”的子组缺少名称`);
+    const loading = record.loading === "always" || record.loading === "ondemand" ? record.loading : undefined;
+    out.push({ owner, name, tools, ...(loading === undefined ? {} : { loading }) });
+  }
+  return out;
+}
+
+function normalizeToolNames(values: readonly unknown[], groupName: string): string[] {
+  const out: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string" || !value.trim()) throw new Error(`分组“${groupName}”包含无效工具名`);
+    out.push(value.trim());
+  }
+  if (new Set(out).size !== out.length) throw new Error(`分组“${groupName}”包含重复工具`);
+  return out;
+}
+
+function claimTools(tools: readonly string[], assigned: Set<string>, groupName: string): void {
+  for (const tool of tools) {
+    if (assigned.has(tool)) throw new Error(`工具“${tool}”被分到多个子组（分组“${groupName}”）`);
+    assigned.add(tool);
+  }
+}
+
+function singleOwnerOf(
+  tools: readonly string[],
+  ownerByTool: ReadonlyMap<string, string>,
+  groupName: string,
+): string {
+  let owner: string | undefined;
+  for (const tool of tools) {
+    const candidate = ownerByTool.get(tool);
+    if (candidate === undefined) throw new Error(`模型返回了未知工具“${tool}”`);
+    if (owner === undefined) owner = candidate;
+    else if (owner !== candidate) {
+      throw new Error(`分组“${groupName}”的 tools 跨了多个归属，请用 subGroups 表达`);
+    }
+  }
+  return owner as string;
+}
+
+export async function generateOwnerMerge(
+  llm: LlmRuntimeLike,
+  defaultModel: AgentDefaultModelLike,
+  request: OwnerMergeRequest,
+  timeoutMs = DEFAULT_AUTO_GROUP_TIMEOUT_MS,
+): Promise<AutoGroupResult> {
+  if (request.blocks.length === 0) throw new Error("当前没有可合并的归属块");
+  const customPrompt = normalizeCustomPrompt(request.prompt);
+  const prompt = customPrompt ?? buildOwnerMergePrompt(request);
+  const selection = validateSelection(request.selection ?? defaultModel.currentSelection());
+  const effectiveTimeoutMs = validateGenerationTimeout(timeoutMs);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort("tool-manager owner merge timed out"), effectiveTimeoutMs);
+  try {
+    const text = await collectModelText(llm, selection, prompt, controller.signal);
+    return parseOwnerMergeResult(text, request.blocks, request.otherGroupNames, request.unowned);
+  } catch (error) {
+    throw generationError(error, controller.signal, "归属合并", effectiveTimeoutMs);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * The deterministic result used when no merge model is available or it fails.
+ *
+ * Returns both the provider blocks (so the page can say what stage one found)
+ * and the one-provider-per-group result, so a fallback is never an error.
+ */
+export function ownerMergeFallback(
+  tools: readonly ToolSchemaLike[],
+  otherGroupNames: readonly string[] = [],
+): { result: AutoGroupResult; blocks: OwnerToolBlock[]; unowned: string[] } {
+  const blockSet = ownerBlocks(tools);
+  return {
+    result: autoGroupsByOwner(tools, otherGroupNames),
+    blocks: blockSet.blocks,
+    unowned: blockSet.unowned,
+  };
 }
 
 /** A readable group label from a provider id or package specifier. */

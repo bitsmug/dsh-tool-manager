@@ -52,6 +52,8 @@ import { PromptToolAffinity } from "./prompt-affinity.js";
 import {
   autoGroupsByOwner,
   generateAutoGroups,
+  generateOwnerMerge,
+  ownerMergeFallback,
   generateGroupSuggestion,
   normalizeCustomPrompt,
   normalizeGroupNames,
@@ -774,9 +776,6 @@ export function apply(ctx: unknown): void {
           if (!live) throw new Error(SERVICE_RELOADING);
           const llm = context.get<LlmRuntimeLike>("llm");
           const defaultModel = context.get<AgentDefaultModelLike>("agentDefaultModel");
-          if (!llm || !defaultModel) {
-            throw new Error("当前 DSH 没有可用的默认模型服务，无法自动分组");
-          }
           const body = asRecord(await readJsonBody(req));
           const presetId = typeof body?.presetId === "string" ? body.presetId.trim() : "";
           if (!presetId) throw new Error("presetId is required");
@@ -792,6 +791,16 @@ export function apply(ctx: unknown): void {
             ));
           const selected = selectSuggestionTools(schemas, body?.toolNames);
           const otherGroupNames = normalizeGroupNames(body?.otherGroupNames);
+          // Three paths share this route: model grouping (default), the
+          // deterministic provider blocks, and the owner-seeded merge. Only the
+          // last two may run without a model service.
+          const rawMode = typeof body?.mode === "string" ? body.mode.trim() : "";
+          if (rawMode !== "" && rawMode !== "model" && rawMode !== "owner" && rawMode !== "owner-merge") {
+            throw new Error(`unknown mode ${JSON.stringify(rawMode)}`);
+          }
+          const mode = rawMode === ""
+            ? (body?.groupByOwner === true ? "owner" : "model")
+            : rawMode;
           // The provider axis: every candidate carries the plugin entry that
           // declared it, so blocks can be formed without asking the model and
           // the model pass may only merge them.
@@ -814,15 +823,56 @@ export function apply(ctx: unknown): void {
             return owner === undefined ? schema : { ...schema, owner };
           });
           const coverage = { ...affinityReport.coverage, unowned: affinityReport.unowned };
-          if (body?.groupByOwner === true) {
+          if (mode === "owner") {
             // Deterministic default: one group per registering plugin, no model call.
-            return { ...autoGroupsByOwner(withOwners, otherGroupNames), coverage };
+            return { ...autoGroupsByOwner(withOwners, otherGroupNames), mode, coverage };
           }
           const timeoutMs = body?.timeoutMs === undefined
             ? undefined
             : validateGenerationTimeout(body.timeoutMs);
           const prompt = normalizeCustomPrompt(body?.prompt);
           if (body?.prompt !== undefined && prompt === undefined) throw new Error("提示词不能为空");
+          if (mode === "owner-merge") {
+            // Stage one is always available: without a model the deterministic
+            // blocks are returned with a named fallback instead of an error.
+            const plan = ownerMergeFallback(withOwners, otherGroupNames);
+            const ownerBlockViews = plan.blocks.map((block) => ({
+              owner: block.owner,
+              label: block.label,
+              count: block.tools.length,
+            }));
+            const fallback = (reason: "no-model" | "model-failed", message?: string) => ({
+              ...plan.result,
+              mode,
+              coverage,
+              ownerBlocks: ownerBlockViews,
+              fallback: { reason, ...(message === undefined ? {} : { message }) },
+            });
+            if (!llm || !defaultModel) return fallback("no-model");
+            try {
+              const merged = await resolveGenerationSelection(llm, defaultModel, generationChoiceOf(body));
+              const result = await generateOwnerMerge(llm, defaultModel, {
+                blocks: plan.blocks,
+                unowned: plan.unowned,
+                tools: withOwners,
+                otherGroupNames,
+                prompt,
+                selection: merged.selection,
+              }, timeoutMs);
+              return {
+                ...result,
+                mode,
+                coverage,
+                ownerBlocks: ownerBlockViews,
+                ...(merged.notice ? { modelNotice: merged.notice } : {}),
+              };
+            } catch (error) {
+              return fallback("model-failed", errorMessage(error));
+            }
+          }
+          if (!llm || !defaultModel) {
+            throw new Error("当前 DSH 没有可用的默认模型服务，无法自动分组");
+          }
           const resolved = await resolveGenerationSelection(llm, defaultModel, generationChoiceOf(body));
           const result = await generateAutoGroups(llm, defaultModel, {
             tools: withOwners,
@@ -831,8 +881,8 @@ export function apply(ctx: unknown): void {
             selection: resolved.selection,
           }, timeoutMs);
           return resolved.notice
-            ? { ...result, modelNotice: resolved.notice, coverage }
-            : { ...result, coverage };
+            ? { ...result, mode, modelNotice: resolved.notice, coverage }
+            : { ...result, mode, coverage };
         })().then(
           (result) => sendJson(res, 200, result),
           (error) => sendJson(res, 400, { ok: false, message: errorMessage(error) }),
